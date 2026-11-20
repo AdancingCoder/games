@@ -1,0 +1,7 @@
+让人上瘾/不想停下来	每 20~30 秒三选一升级、5 分钟短局、结算后一键再来一局与永久强化	evidence/play.png
+不那么动脑子	只需拖动走位，攻击全自动，升级只是三选一点一下	evidence/play.png
+和刷短视频的感觉似得	短局高频奖励：升级卡、爆糖粒特效、怪潮横幅连续出现	evidence/play.png
+微信小程序、抖音小程序	miss: 本次只做浏览器竖屏版（手机浏览器可玩），小游戏迁移在原型通过后进行	
+浏览器	单文件浏览器游戏，竖屏 720x1280 自适应	evidence/play.png
+可以设计关卡，可长期迭代	miss: 关卡/章节是 later，本局为单关；所有数值已在 config.js 中数据化以便扩展	
+survivors	survivors-like 割草肉鸽：只走位、自动攻击、三选一构筑、计时到 Boss	evidence/boss.png

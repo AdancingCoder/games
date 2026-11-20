@@ -1,0 +1,1 @@
+iteration 1	血量 100→150、星星间隔 0.35s、伤害 20、移速 480；整局 3 分钟（Boss 2:30，棒棒糖 25s、薄荷糖 90s、精英 110s、合围每 40s）；每级经验增量 7→5；命中判定放大、修复网格负坐标取整 bug 与大体型漏判、移动后重建网格；首次吃糖提示；素材改为 data URI（file:// 下画布不再被污染）	errors: none	evidence/iteration-1-run.png evidence/iteration-1-play.png

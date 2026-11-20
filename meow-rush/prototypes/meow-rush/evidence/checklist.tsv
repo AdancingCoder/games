@@ -1,0 +1,15 @@
+L1	pass	evidence/boss.png	粗描边扁平卡通 igp 素材、薄荷草地+小花+糖果碎屑地面、怪物爆开彩色糖粒（index.html:328）
+L2	pass	evidence/figures.png	8 张 references/ 素材全部用于游戏（use），玩法为只走位+自动攻击+三选一+进化
+L3	pass	evidence/play-75s.png	2D 俯视、竖屏 720x1280、镜头跟随、地面无限平铺（index.html:116）
+F1	pass	evidence/play-75s.png	Boss 倒计时、Lv、击杀、XP 条、猫下方血条常驻；刷怪率随时间上升（index.html:530, index.html:633）
+F2	not_assessed	index.html:202	触屏/鼠标拖动摇杆已实现（index.html:202,214），键盘移动已验证；触屏手感没有检查能玩到，需要真人在手机上试
+F3	pass	evidence/figures.png	软糖怪/棒棒糖怪(快)/薄荷糖怪(厚)/蛋糕大魔王(冲撞前红色预警+召唤，evidence/boss.png)（index.html:263,554）
+F4	pass	evidence/play-75s.png	蓝1/紫5/金25 三档，进入吸附范围飞向小猫（index.html:269）
+F5	pass	evidence/levelup.png	三选一卡片、6 种武器/被动+回血，每级看得见（多星、多鱼干、环更大），evidence/boss.png 底栏显示 6 件武器
+F6	pass	evidence/boss.png	星星满级+加速靴后出现"流星雨（进化）"卡，四面八方发射；配方写在星星 Lv5 卡上（index.html:178,432）
+F7	pass	evidence/results.png	结算金币，三项永久强化可购买并存 localStorage，下一局最大生命 110（index.html:253,255）
+S1	pass	evidence/levelup.png	升级三选一，键盘/点击都能选（index.html:414）
+S2	pass	evidence/boss.png	进化以最简形式存在：一条配方（星星+加速靴→流星雨）（index.html:432）
+S3	pass	evidence/results.png	金币+三项永久强化，最简实现（index.html:255）
+M1	pass	evidence/play-75s.png	开场提示横幅、开局附近 8 只软糖怪（index.html:531）、首次升级 16.8 秒、棒棒糖 40 秒出现；第二次升级实际约 24 秒（比文字写的 60 秒更密），合围从 60 秒开始（index.html:538）
+C1	pass	index.html:542	60 秒起定时合围、150 秒薄荷糖、180 秒精英潮、240 秒 Boss 冲撞+召唤、死亡结算金币并可立刻再来（index.html:554,572,681）；"第 4 分钟要认真走位"的难度手感未评估
