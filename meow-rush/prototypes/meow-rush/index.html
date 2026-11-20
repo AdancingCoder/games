@@ -89,15 +89,16 @@ function sprite(name, x, y, h, face = 1, flash = false, sx = 1, sy = 1) {
   ctx.restore();
 }
 
-// ---- The ground: mint grass, little flowers, candy crumbs (decor has its own seed) -------
-const ground = (() => {
+// ---- The ground: a chapter's floor, little flowers, candy crumbs (decor has its own seed) --
+/** Paints one 320px floor tile in a chapter's palette ({base, blob, tuft}). */
+function makeGround(pal) {
   const c = document.createElement('canvas'); c.width = c.height = 320;
   const g = c.getContext('2d');
   let s = 7; const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
-  g.fillStyle = '#bfe9c8'; g.fillRect(0, 0, 320, 320);
-  for (let i = 0; i < 26; i++) { g.fillStyle = '#aee0b9'; g.beginPath(); g.ellipse(r() * 320, r() * 320, 18 + r() * 26, 10 + r() * 14, r() * 3, 0, 7); g.fill(); }
+  g.fillStyle = pal.base; g.fillRect(0, 0, 320, 320);
+  for (let i = 0; i < 26; i++) { g.fillStyle = pal.blob; g.beginPath(); g.ellipse(r() * 320, r() * 320, 18 + r() * 26, 10 + r() * 14, r() * 3, 0, 7); g.fill(); }
   for (let i = 0; i < 40; i++) { // grass tufts
-    const x = r() * 320, y = r() * 320; g.strokeStyle = '#8fd19f'; g.lineWidth = 2.5; g.lineCap = 'round';
+    const x = r() * 320, y = r() * 320; g.strokeStyle = pal.tuft; g.lineWidth = 2.5; g.lineCap = 'round';
     g.beginPath(); g.moveTo(x, y); g.lineTo(x - 4, y - 8); g.moveTo(x, y); g.lineTo(x + 1, y - 10); g.moveTo(x, y); g.lineTo(x + 5, y - 7); g.stroke();
   }
   const petals = ['#ffffff', '#ffd6e7', '#fff1a8'];
@@ -112,10 +113,12 @@ const ground = (() => {
     g.beginPath(); g.roundRect(-4, -2, 8, 4, 2); g.fill(); g.restore();
   }
   return c;
-})();
-let groundPattern = null;
+}
+const groundPatterns = new Map(); // one cached pattern per chapter palette
 function drawGround(camX, camY) {
-  if (!groundPattern) groundPattern = ctx.createPattern(ground, 'repeat');
+  const pal = chapterAt(state ? state.chapter : meta.cur).ground;
+  let groundPattern = groundPatterns.get(pal);
+  if (!groundPattern) { groundPattern = ctx.createPattern(makeGround(pal), 'repeat'); groundPatterns.set(pal, groundPattern); }
   ctx.save(); const ox = -((camX % 320) + 320) % 320, oy = -((camY % 320) + 320) % 320;
   ctx.translate(ox, oy); ctx.fillStyle = groundPattern; ctx.fillRect(0, 0, W + 320, H + 320); ctx.restore();
 }
@@ -248,11 +251,20 @@ const sfx = {
   boss() { tone(110, 0.6, 'sawtooth', 0.3); },
 };
 
-// ---- Saved between runs: gold and three small upgrades ------------------------------------
+// ---- Saved between runs: gold, three small upgrades, chapters unlocked ----------------------
+// unlocked: the highest chapter index reached; cur: the one the next run plays; runs: seeds each run
 const META_KEY = 'meow-rush-meta';
-function loadMeta() { try { return { gold: 0, hp: 0, speed: 0, magnet: 0, best: 0, ...JSON.parse(localStorage.getItem(META_KEY) || '{}') }; } catch { return { gold: 0, hp: 0, speed: 0, magnet: 0, best: 0 }; } }
+const META_DEFAULT = { gold: 0, hp: 0, speed: 0, magnet: 0, best: 0, unlocked: 0, cur: 0, runs: 0 };
+function loadMeta() { try { return { ...META_DEFAULT, ...JSON.parse(localStorage.getItem(META_KEY) || '{}') }; } catch { return { ...META_DEFAULT }; } }
 function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch { /* private mode: progress lasts this visit */ } }
 let meta = loadMeta();
+/** Chapter i (0-based) from CHAPTERS; past the last row, the last one again and harder each time. */
+function chapterAt(i) {
+  const last = CHAPTERS.length - 1;
+  if (i <= last) return CHAPTERS[i];
+  const k = i - last, m = 1 + tune.beyond_last_step * k, c = CHAPTERS[last];
+  return { ...c, name: `${c.name} +${k}`, hp: c.hp * m, boss: c.boss * m, gold: c.gold * m };
+}
 const SHOP = [
   { key: 'hp', name: '更多血量', desc: () => `最大生命 +${tune.meta_hp_step}` },
   { key: 'speed', name: '更快脚步', desc: () => `移速 +${Math.round(tune.meta_speed_step * 100)}%` },
@@ -273,7 +285,9 @@ function makeEnemy(kind, x, y, elite = false) {
   const minute = state.t / 60, grow = 1 + tune.enemy_hp_growth * minute;
   const base = { jelly: [tune.jelly_hp, tune.jelly_speed, tune.jelly_dmg], lollipop: [tune.lollipop_hp, tune.lollipop_speed, tune.lollipop_dmg], mint: [tune.mint_hp, tune.mint_speed, tune.mint_dmg], boss: [tune.boss_hp, tune.boss_speed, tune.boss_dmg] }[kind];
   const k = KINDS[kind], scale = elite ? 1.6 : 1;
-  const hp = kind === 'boss' ? base[0] : base[0] * grow * (elite ? tune.elite_hp_mult : 1);
+  // A chapter toughens mints, elites and the boss; jellies and lollipops stay one star hit
+  const ch = chapterAt(state.chapter), toughen = kind === 'mint' || elite ? ch.hp : 1;
+  const hp = kind === 'boss' ? base[0] * ch.boss : base[0] * grow * toughen * (elite ? tune.elite_hp_mult : 1);
   return { id: nextId++, kind, x, y, hp, maxHp: hp, speed: base[1], dmg: base[2] * (elite ? 1.5 : 1), r: k.r * scale, h: k.h * scale, elite,
     kx: 0, ky: 0, flash: 0, fishCd: 0, wob: rng() * 6.28, dead: false, face: 1, ai: { mode: 'walk', t: 0, dx: 0, dy: 0, summon: 0 } };
 }
@@ -282,7 +296,7 @@ function spawnAround(kind, dist, angle, elite = false) {
 }
 const offscreen = () => Math.hypot(W / 2, H / 2) + 60;
 function pickKind() {
-  const t = state.t, w = [['jelly', 1], ['lollipop', t >= tune.lollipop_from ? 0.6 : 0], ['mint', t >= tune.mint_from ? 0.35 : 0]];
+  const t = state.t, ch = chapterAt(state.chapter), w = [['jelly', 1], ['lollipop', t >= ch.lollipop_from ? 0.6 : 0], ['mint', t >= ch.mint_from ? 0.35 : 0]];
   let s = w.reduce((a, b) => a + b[1], 0) * rng();
   for (const [k, v] of w) { s -= v; if (s <= 0) return k; } return 'jelly';
 }
@@ -310,7 +324,7 @@ function nearest(x, y, maxD) {
 // ---- Run state ----------------------------------------------------------------------------
 let scene, state;
 function reset() {
-  seed = Number(params.get('seed')) || CONFIG.seed;
+  seed = Number(params.get('seed')) || CONFIG.seed + meta.runs; // a new seed each run: no two runs alike
   const maxHp = tune.player_hp + meta.hp * tune.meta_hp_step;
   state = {
     t: 0, score: 0, gained: '', kills: 0, won: false, goldEarned: 0,
@@ -318,7 +332,8 @@ function reset() {
     weapons: { star: 1 }, evolved: false, timers: { star: 0.4, wave: 1, claw: 0.6, yarn: 1 }, fishAngle: 0,
     enemies: [], shots: [], gems: [], parts: [], rings: [], slashes: [], bombs: [], texts: [],
     spawnAcc: 0, nextSurround: tune.surround_every, eliteDone: false, boss: null, bossSpawned: false,
-    pendingLv: 0, cards: null, sel: 0, shake: 0, banner: { text: '按住屏幕拖动，攻击全自动', t: 4 },
+    pendingLv: 0, cards: null, sel: 0, shake: 0, endT: 0, chapter: meta.cur,
+    banner: { text: meta.runs ? `第 ${meta.cur + 1} 关 · ${chapterAt(meta.cur).name}` : '按住屏幕拖动，攻击全自动', t: 3.5 },
   };
 }
 function addBanner(s, t = 2.5) { state.banner = { text: s, t }; }
@@ -537,12 +552,13 @@ function spawnHorde(dt) {
   if (!state.opened) { state.opened = true; for (let i = 0; i < tune.opening_jellies; i++) spawnAround('jelly', 360 + rng() * 120, i * 6.283 / tune.opening_jellies + rng() * 0.4); }
   const t = state.t, frac = Math.min(1, t / tune.boss_time);
   let rate = tune.spawn_rate_start + (tune.spawn_rate_end - tune.spawn_rate_start) * Math.pow(frac, tune.spawn_ramp_power);
+  rate *= chapterAt(state.chapter).spawn;
   if (state.bossSpawned) rate *= 0.5;
   state.spawnAcc += rate * dt;
   while (state.spawnAcc >= 1) { state.spawnAcc--; if (state.enemies.length < tune.enemy_cap) spawnAround(pickKind(), offscreen() + rng() * 120, rng() * 6.283); }
   if (t >= state.nextSurround && !state.bossSpawned) {
     state.nextSurround += tune.surround_every; addBanner('糖果怪包围过来了！');
-    const n = tune.surround_count, kind = t >= tune.lollipop_from * 2 ? 'lollipop' : 'jelly';
+    const n = tune.surround_count, kind = t >= chapterAt(state.chapter).lollipop_from + 30 ? 'lollipop' : 'jelly';
     for (let i = 0; i < n; i++) spawnAround(kind, offscreen() - 60, i * 6.283 / n);
   }
   if (t >= tune.elite_wave_at && !state.eliteDone) {
@@ -562,14 +578,14 @@ function bossThink(e, dt) {
   ai.t += dt; ai.summon += dt;
   if (ai.mode === 'walk') {
     e.x += dx / d * e.speed * dt; e.y += dy / d * e.speed * dt; e.face = dx > 0 ? 1 : -1;
-    if (ai.t >= tune.boss_dash_cd) { ai.mode = 'wind'; ai.t = 0; ai.dx = dx / d; ai.dy = dy / d; }
+    if (ai.t >= chapterAt(state.chapter).dash) { ai.mode = 'wind'; ai.t = 0; ai.dx = dx / d; ai.dy = dy / d; }
   } else if (ai.mode === 'wind') {
     if (ai.t >= 0.8) { ai.mode = 'dash'; ai.t = 0; state.shake = Math.min(1, state.shake + 0.3); tone(80, 0.3, 'sawtooth', 0.25); }
   } else if (ai.mode === 'dash') {
     e.x += ai.dx * tune.boss_dash_speed * dt; e.y += ai.dy * tune.boss_dash_speed * dt;
     if (ai.t >= 0.65) { ai.mode = 'walk'; ai.t = 0; }
   }
-  if (ai.summon >= tune.boss_summon_cd) {
+  if (ai.summon >= chapterAt(state.chapter).summon) {
     ai.summon = 0; const n = tune.boss_summon_count;
     for (let i = 0; i < n; i++) { const a = i * 6.283 / n; state.enemies.push(makeEnemy('jelly', e.x + Math.cos(a) * 130, e.y + Math.sin(a) * 130)); }
     burst(e.x, e.y, KINDS.boss.colors, 20, 300);
@@ -577,9 +593,12 @@ function bossThink(e, dt) {
 }
 function endRun(won) {
   const s = state; s.won = won;
-  const gold = Math.floor(s.t / 10) * tune.gold_per_10s + Math.floor(s.kills / 10) * tune.gold_per_10kills + (won ? tune.gold_boss : 0) + s.goldEarned;
-  s.goldEarned = gold; meta.gold += gold; meta.best = Math.max(meta.best, Math.floor(s.t)); saveMeta();
-  s.gained = won ? '打倒蛋糕大魔王！' : '小猫被糖果淹没了…';
+  const ch = chapterAt(s.chapter);
+  const gold = Math.round((Math.floor(s.t / 10) * tune.gold_per_10s + Math.floor(s.kills / 10) * tune.gold_per_10kills + (won ? tune.gold_boss : 0)) * ch.gold) + s.goldEarned;
+  s.goldEarned = gold; meta.gold += gold; meta.best = Math.max(meta.best, Math.floor(s.t)); meta.runs++;
+  if (won) meta.unlocked = Math.max(meta.unlocked, s.chapter + 1);
+  saveMeta();
+  s.gained = won ? `第 ${s.chapter + 1} 关通关！` : '小猫被糖果淹没了…';
   events.push({ type: 'end', won, gold });
   scene = won ? 'results' : 'over';
 }
@@ -669,6 +688,7 @@ function dim(a = 0.55) { ctx.fillStyle = `rgba(20,30,25,${a})`; ctx.fillRect(0, 
 function button(x, y, w, h, label, fill = '#ffcf4a', size = 36) { roundRect(x, y + 6, w, h, 22, '#b07a16'); roundRect(x, y, w, h, 22, fill, '#3a2418', 4); text(label, x + w / 2, y + h / 2, size, '#fff'); }
 function drawEnd() {
   drawPlay(); dim(0.62); const s = state;
+  text(`第 ${s.chapter + 1} 关 · ${chapterAt(s.chapter).name}`, W / 2, 140, 28, '#e6fff0');
   text(s.gained, W / 2, 200, 50, s.won ? '#fff27a' : '#ffd1e3');
   text(`坚持 ${mmss(s.t)} · 击杀 ${s.kills} · Lv ${s.player.lvl}`, W / 2, 280, 30, '#fff');
   text(`获得金币 +${s.goldEarned}`, W / 2, 340, 36, '#ffd84a'); text(`金币 ${meta.gold}`, W / 2, 396, 28, '#fff');
@@ -681,13 +701,21 @@ function drawEnd() {
     roundRect(480, y + 26, 150, 58, 16, ok ? '#ffcf4a' : '#c9c1b8', '#3a2418', 3);
     text(`${cost} 金币`, 555, y + 56, 26, '#fff');
   });
-  button(160, 940, 400, 110, '再来一局！', '#ff7aa8', 44);
-  text('点卡片购买 / 数字键 1-3 · Enter 再来一局', W / 2, 1110, 22, '#e6fff0');
+  ctx.globalAlpha = endReady() ? 1 : 0.45; // a second's guard: the tap that killed the boss never skips this screen
+  if (s.won) { button(60, 940, 280, 110, '重玩本关', '#8fc7ff', 36); button(380, 940, 280, 110, '下一关 →', '#ff7aa8', 40); }
+  else button(160, 940, 400, 110, '再来一局！', '#ff7aa8', 44);
+  ctx.globalAlpha = 1;
+  text(s.won ? '点卡片购买 / 数字键 1-3 · Enter 下一关 · R 重玩' : '点卡片购买 / 数字键 1-3 · Enter 再来一局', W / 2, 1110, 22, '#e6fff0');
 }
-function updateEnd() {
-  const t = takeTap();
+const endReady = () => state.endT >= tune.end_guard;
+function updateEnd(dt) {
+  state.endT += dt; const t = takeTap();
+  if (!endReady()) return;
   for (let i = 0; i < 3; i++) if (pressed(`Digit${i + 1}`) || inRect(t, 70, 510 + i * 130, 580, 110)) buy(SHOP[i].key);
-  if (pressed('Enter') || pressed('KeyR') || pressed('Space') || inRect(t, 160, 940, 400, 110)) { reset(); scene = 'play'; }
+  const next = state.won && (pressed('Enter') || pressed('Space') || inRect(t, 380, 940, 280, 110));
+  const again = state.won ? pressed('KeyR') || inRect(t, 60, 940, 280, 110) : pressed('Enter') || pressed('KeyR') || pressed('Space') || inRect(t, 160, 940, 400, 110);
+  if (next) { meta.cur = state.chapter + 1; saveMeta(); }
+  if (next || again) { reset(); scene = 'play'; }
 }
 function buy(k) { const c = shopCost(k); if (meta.gold < c) { tone(140, 0.12, 'square', 0.15); return; } meta.gold -= c; meta[k]++; saveMeta(); sfx.level(); events.push({ type: 'buy', k }); }
 
@@ -705,8 +733,10 @@ const scenes = {
   },
   title: {
     update() {
-      const t = takeTap();
-      if (pressed('Enter') || pressed('Space') || t) { reset(); scene = 'play'; }
+      const t = takeTap(), pick = d => { meta.cur = Math.max(0, Math.min(meta.unlocked, meta.cur + d)); saveMeta(); };
+      if (pressed('ArrowLeft') || inRect(t, 60, 1000, 110, 70)) return pick(-1);
+      if (pressed('ArrowRight') || inRect(t, 550, 1000, 110, 70)) return pick(1);
+      if (pressed('Enter') || pressed('Space') || inRect(t, 170, 1090, 380, 104)) { reset(); scene = 'play'; }
     },
     draw() {
       drawGround(state.t * 30, state.t * 20); dim(0.25);
@@ -714,9 +744,13 @@ const scenes = {
       text('Meow Rush', W / 2, 340, 34, '#fff');
       sprite('hero', W / 2, 560, 260, 1, false, 1, 1 + Math.sin(clock.now() * 3) * 0.02);
       ['enemy_jelly', 'enemy_lollipop', 'enemy_mint'].forEach((n, i) => sprite(n, 150 + i * 210, 790, 80));
-      CONTROLS.forEach((c, i) => text(c, W / 2, 900 + i * 44, 25, '#fff'));
+      CONTROLS.forEach((c, i) => text(c, W / 2, 860 + i * 34, 22, '#fff'));
+      const can = d => meta.cur + d >= 0 && meta.cur + d <= meta.unlocked;
+      text(`第 ${meta.cur + 1} 关 · ${chapterAt(meta.cur).name}`, W / 2, 1035, 32, '#fff6c2');
+      text('‹', 115, 1032, 64, can(-1) ? '#fff' : 'rgba(255,255,255,0.25)', 'center', can(-1) ? '#3a2418' : null);
+      text('›', 605, 1032, 64, can(1) ? '#fff' : 'rgba(255,255,255,0.25)', 'center', can(1) ? '#3a2418' : null);
       button(170, 1090, 380, 104, '点击开始', '#ff7aa8', 42);
-      text(`金币 ${meta.gold} · 最佳 ${mmss(meta.best)}`, W / 2, 1240, 24, '#e6fff0');
+      text(`金币 ${meta.gold} · 已解锁 ${meta.unlocked + 1} 关`, W / 2, 1240, 24, '#e6fff0');
     },
   },
   play: {
