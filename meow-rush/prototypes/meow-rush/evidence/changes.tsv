@@ -1,3 +1,4 @@
 iteration 1	血量 100→150、星星间隔 0.35s、伤害 20、移速 480；整局 3 分钟（Boss 2:30，棒棒糖 25s、薄荷糖 90s、精英 110s、合围每 40s）；每级经验增量 7→5；命中判定放大、修复网格负坐标取整 bug 与大体型漏判、移动后重建网格；首次吃糖提示；素材改为 data URI（file:// 下画布不再被污染）	errors: none	evidence/iteration-1-run.png evidence/iteration-1-play.png
 iteration 2	刷怪率翻倍（3→18/秒）、开局软糖怪 16 只、同屏上限 400	errors: none	evidence/iteration-2-play.png evidence/iteration-2-60s.png
 iteration 3	加 5 关章节（config.js 的 CHAPTERS 表）、通关解锁、标题页选关、结算页下一关/重玩、1 秒防误触、每局不同随机种子	errors: none	evidence/iteration-3-results.png evidence/iteration-3-chapter2.png evidence/iteration-3-title.png evidence/iteration-3-play.png
+iteration 4	穿透猫爪改为朝最近的怪挠（附近没怪才按移动方向），Lv3 起反方向第二道	errors: none	evidence/iteration-4-play.png

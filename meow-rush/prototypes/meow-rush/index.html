@@ -185,7 +185,7 @@ const WEAPONS = {
   fish: { name: '环绕鱼干', icon: (x, y, s) => fishShape(x, y, s * 1.1, -0.4),
     desc: l => l === 1 ? '鱼干绕着你转，碰到就疼' : '再多 1 条鱼干，转圈更大' },
   wave: { name: '冲击波', icon: waveIcon, desc: l => l === 1 ? '定时向四周震开怪物' : '冲击波更大、更频繁' },
-  claw: { name: '穿透猫爪', icon: clawIcon, desc: l => l === 1 ? '朝前方挠出穿透一切的爪痕' : l === 3 ? '前后同时挠，更长更痛' : '爪痕更长、更痛、更快' },
+  claw: { name: '穿透猫爪', icon: clawIcon, desc: l => l === 1 ? '朝最近的怪挠出穿透一切的爪痕' : l === 3 ? '前后同时挠，更长更痛' : '爪痕更长、更痛、更快' },
   yarn: { name: '毛线球炸弹', icon: (x, y, s) => yarnShape(x, y, 18 * s, 0.3), desc: l => l === 1 ? '扔出毛线球，落地爆炸' : l === 4 ? '一次扔 2 个毛线球' : '爆炸更大、更痛' },
   boots: { name: '加速靴', icon: bootShape, desc: () => `移动速度 +${Math.round(tune.boots_bonus * 100)}%\n配合满级星星弹幕可进化` },
 };
@@ -399,7 +399,9 @@ function fireWeapons(dt) {
     if (T.claw <= 0) {
       const l = W_.claw; T.claw = tune.claw_cd * (1 - 0.08 * (l - 1));
       const len = tune.claw_len * (1 + 0.15 * (l - 1)), dmg = tune.claw_dmg * (1 + 0.3 * (l - 1));
-      const dirs = [Math.atan2(p.dirY, p.dirX)]; if (l >= 3) dirs.push(dirs[0] + Math.PI);
+      // Aimed at the nearest enemy in reach (fleeing faces away from the crowd); none near: where you walk
+      const tgt = nearest(p.x, p.y, len * 1.2), aim = tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : Math.atan2(p.dirY, p.dirX);
+      const dirs = [aim]; if (l >= 3) dirs.push(aim + Math.PI);
       for (const a of dirs) slash(a, len, dmg);
       tone(700, 0.08, 'sawtooth', 0.1);
     }

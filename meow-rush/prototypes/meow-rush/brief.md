@@ -15,6 +15,8 @@ After play: 相当于现在只有一个关卡，无限重玩是吧
 
 After play: 加关卡章节（选择）
 
+After play: 什么时候会有流星雨 穿透猫爪方向随机吗，怎么抓不到人
+
 **Pitch:** 拖着一只橘猫在糖果怪潮里乱走，攻击全自动，3 分钟里从被追着跑变成满屏清场。*(inferred (strong))*
 
 **Genre:** survivors-like（割草肉鸽），swarm 变体 *(provisional)*
