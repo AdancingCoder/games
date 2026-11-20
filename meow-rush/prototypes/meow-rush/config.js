@@ -19,11 +19,11 @@ window.CONFIG = {
   xp_base: { value: 4, min: 1, max: 30, step: 1 }, // xp for level 2
   xp_growth: { value: 5, min: 1, max: 30, step: 1 }, // extra xp each level after
   // ---- The horde ----
-  spawn_rate_start: { value: 1.5, min: 0.2, max: 10, step: 0.1 }, // enemies/s at 0:00
-  opening_jellies: { value: 8, min: 0, max: 30, step: 1 }, // jellies placed close by at 0:00, so the first seconds are not empty
-  spawn_rate_end: { value: 9, min: 1, max: 30, step: 0.5 }, // enemies/s when the boss comes
+  spawn_rate_start: { value: 3, min: 0.2, max: 10, step: 0.1 }, // enemies/s at 0:00
+  opening_jellies: { value: 16, min: 0, max: 30, step: 1 }, // jellies placed close by at 0:00, so the first seconds are not empty
+  spawn_rate_end: { value: 18, min: 1, max: 40, step: 0.5 }, // enemies/s when the boss comes
   spawn_ramp_power: { value: 1.4, min: 0.5, max: 3, step: 0.1 }, // >1: slow start, steep finish
-  enemy_cap: { value: 260, min: 50, max: 600, step: 10 }, // most enemies alive at once
+  enemy_cap: { value: 400, min: 50, max: 600, step: 10 }, // most enemies alive at once
   enemy_hp_growth: { value: 0.25, min: 0, max: 1, step: 0.05 }, // +hp per minute, as a fraction
   surround_every: { value: 40, min: 20, max: 180, step: 5 }, // s between ring-of-jellies waves
   surround_count: { value: 18, min: 4, max: 60, step: 1 }, // jellies in each ring
