@@ -3,6 +3,12 @@
 Indie game development managed through 49 coordinated Claude Code subagents.
 Each agent owns a specific domain, enforcing separation of concerns and quality.
 
+## Meow Rush
+
+@AGENTS.md
+
+本项目默认使用 Codex 开发。下文的 Game Studios 工作流适用于从本目录启动 Claude Code 并使用该套流程的会话。
+
 ## Technology Stack
 
 - **Engine**: [CHOOSE: Web / Godot 4 / Unity / Unreal Engine 5]
@@ -29,7 +35,7 @@ Each agent owns a specific domain, enforcing separation of concerns and quality.
 
 ## Technical Preferences
 
-`project.yaml` at the repo root is the primary config store — engine, specialists,
+`project.yaml` at the game project root (`meow-rush/`) is the primary config store — engine, specialists,
 naming, platform, performance, modes. Skills resolve it via `resolve_config`
 (see `.claude/docs/config-resolution.md`).
 

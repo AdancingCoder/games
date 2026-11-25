@@ -1,2 +1,18 @@
 /视频+游戏.md
 /meow-rush/3
+.idea
+
+# 依赖和系统临时文件
+node_modules/
+.DS_Store
+Thumbs.db
+
+# 本地环境配置
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# 小程序开发者工具的个人配置
+project.private.config.json
