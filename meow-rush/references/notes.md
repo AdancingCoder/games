@@ -1,0 +1,8 @@
+- hero.png: use — 主角橘猫（igp 原创生成）
+- enemy_jelly.png: use — 软糖怪（igp 原创生成）
+- enemy_lollipop.png: use — 棒棒糖怪（igp 原创生成）
+- enemy_mint.png: use — 薄荷糖怪（igp 原创生成）
+- boss_cake.png: use — 蛋糕大魔王 Boss（igp 原创生成）
+- exp_blue.png: use — 蓝色经验糖
+- exp_purple.png: use — 紫色经验糖
+- exp_gold.png: use — 金色经验糖
