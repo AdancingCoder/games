@@ -55,3 +55,8 @@
   model: "claude-opus-5-5"
   date: 2026-11-20
   ships: true
+- path: assets/wechat-avatar.png
+  origin: ai
+  tool: "Codex 内置 imagegen，以 assets/hero.png 的原创橘猫为参考生成微信头像"
+  date: 2026-11-27
+  ships: false

@@ -10,8 +10,8 @@
 
 ## 当前里程碑
 
-- 先用现有 JS/Canvas 原型做微信小游戏的一关移植验证，保留 H5 作为回归入口。先验证包能启动、资源能加载、触控可用，再检查音频、本地存档及切后台和恢复。保留一套可重复的构建、导入和真机预览步骤。
-- 第一版按免费单机、约三分钟、有一个完整胜负闭环来做。开发与主体、AppID 和提审材料核对可并行。微信链路走通后，再移植抖音并根据试玩数据优化 MVP。
+- 微信和抖音首发共用五关，按通关进度逐关解锁。保留 H5 作为回归入口。验证启动、素材、单指触控、音频、本地存档、切后台恢复和第五关结算。
+- 第一版按免费单机、每关约三分钟、有完整胜负闭环来做。微信先走审核和发布，抖音并行准备软著和提审材料。
 
 ## 本地运行和验证
 
@@ -24,4 +24,12 @@ python -m http.server 8000 --bind 0.0.0.0 --directory prototypes/meow-rush
 打开 `http://127.0.0.1:8000/`。用鼠标拖动或键盘走位，可加 `?seed=1` 复现随机序列。当前原型为静态文件，`tools/asset-pipeline/` 的 npm 依赖用于素材处理。
 
 - 调数值时优先改 `config.js`。涉及触控、战斗或存档时，按改动检查首次操作、升级、Boss、结算、重开和刷新后的进度。
+- 用 `node --test tests/run.test.cjs` 回归进化星弹、Boss 结算、爱心掉落和经验节奏。
 - 修改素材时同步检查游戏实际引用及来源记录。修改发布包时从原型源文件重新生成 `dist/`。
+
+## 小游戏
+
+- 各端入口为 `wechat/game.js`、`douyin/game.js`、`prototypes/meow-rush/h5.js`。三端共用 `run.js` 战斗与关卡逻辑、`meow-game.js` Canvas 界面、`config.js` 数值配置及 PNG 素材。微信和抖音共用 `mini-game.js` 输入与生命周期适配。
+- 在 `meow-rush/` 下运行 `node tools/build-wechat.cjs`，再把 `dist/wechat/` 导入微信开发者工具。构建、导入、真机预览与验收记录见 [微信小游戏移植说明](docs/wechat-preview.md)。
+- 抖音使用 `node tools/build-minigame.cjs --platform douyin --appid <抖音小游戏AppID>` 生成 `dist/douyin/`。构建、导入及真机验收见 [抖音小游戏移植说明](docs/douyin-preview.md)。
+- 微信和抖音的项目资料、提审待办与发布进度见 [发布计划与进度](docs/release.md)。

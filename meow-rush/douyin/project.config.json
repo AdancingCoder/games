@@ -1,0 +1,8 @@
+{
+  "projectname": "meow-rush",
+  "description": "橘猫冲出糖果潮",
+  "compileType": "game",
+  "setting": {
+    "es6": true
+  }
+}

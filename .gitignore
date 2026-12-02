@@ -14,5 +14,8 @@ Thumbs.db
 !.env.sample
 !.env.template
 
+# 本地参考资料
+/docs/local/
+
 # 小程序开发者工具的个人配置
 project.private.config.json
