@@ -1,6 +1,7 @@
 'use strict';
 
 const params = new URLSearchParams(location.search);
+const redesign = params.get('redesign') === '1' ? window.MEOW_REDESIGN : undefined;
 const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
 const { W, H } = meowField;
 const canvas = document.getElementById('game');
@@ -20,12 +21,14 @@ fit();
 
 const game = window.game = createMeowGame({
   CONFIG, CHAPTERS, field: meowField, createRun: createMeowRun, ctx, clock,
+  redesign, campaignOnly: Boolean(redesign),
+  gameTitle: redesign ? '橘猫冲出糖果潮' : undefined,
   createCanvas: () => document.createElement('canvas'),
   createImage: () => new Image(),
   createAudioContext: () => window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(),
   storage: {
-    read: key => localStorage.getItem(key),
-    write: (key, value) => localStorage.setItem(key, value),
+    read: key => localStorage.getItem(redesign ? key + '-redesign' : key),
+    write: (key, value) => localStorage.setItem(redesign ? key + '-redesign' : key, value),
   },
   spriteSource: name => window.SPRITES?.[name] || 'assets/' + name + '.png',
   fixedSeed: Number(params.get('seed')),

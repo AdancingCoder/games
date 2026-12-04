@@ -1,14 +1,24 @@
 'use strict';
 
-const { CONFIG, CHAPTERS } = require('./config.js');
+const { CONFIG, CHAPTERS, REDESIGN } = require('./config.js');
 const field = require('./field.js');
 const createRun = require('./run.js');
 const createMeowGame = require('./meow-game.js');
 const { W, H } = field;
+const RENDER_LEVELS = [
+  { pixelRatio: 2, fps: 60, particles: 500 },
+  { pixelRatio: 1.5, fps: 30, particles: 100 },
+  { pixelRatio: 1, fps: 30, particles: 36 },
+];
+const MAX_STEPS_PER_FRAME = 4;
 
-module.exports = function startMiniGame(api, { createAudioContext, sidebar } = {}) {
-  let game;
+module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, sidebar, redesigned = false } = {}) {
+  let game, visible = true;
+  let quality = 0, healthyWindows = 0;
+  let previousFrame, sampleStart, sampleFrames = 0, slowFrames = 0, lastDrawAt = -Infinity;
   api.onShow(options => {
+    visible = true;
+    resetFrameSample();
     if (sidebar) sidebar.onShow(options);
     if (game) game.resume();
   });
@@ -30,6 +40,7 @@ module.exports = function startMiniGame(api, { createAudioContext, sidebar } = {
     const areaHeight = maxBottom > minTop ? maxBottom - minTop : windowHeight;
 
     pixelRatio = info.pixelRatio || 1;
+    if (redesigned) pixelRatio = Math.min(RENDER_LEVELS[quality].pixelRatio, pixelRatio);
     scale = Math.min(windowWidth / W, areaHeight / H);
     left = (windowWidth - W * scale) / 2;
     top = areaTop + (areaHeight - H * scale) / 2;
@@ -52,10 +63,11 @@ module.exports = function startMiniGame(api, { createAudioContext, sidebar } = {
 
   fit();
   game = createMeowGame({
-    CONFIG, CHAPTERS, field, createRun, ctx, present,
+    CONFIG, CHAPTERS, field, createRun, ctx, present, redesign: redesigned ? REDESIGN : undefined,
     createCanvas: () => api.createCanvas(),
     createImage: () => api.createImage(),
     createAudioContext,
+    soundPlayer,
     clock: { now: () => Date.now() / 1000 },
     storage: {
       read: key => api.getStorageSync(key),
@@ -98,16 +110,57 @@ module.exports = function startMiniGame(api, { createAudioContext, sidebar } = {
   if (api.onWindowResize) api.onWindowResize(() => {
     finger = null;
     game.clearInput();
+    resetFrameSample();
     fit();
     game.drawFrame();
   });
   api.onHide(() => {
+    visible = false;
     finger = null;
     game.suspend();
   });
 
+  function resetFrameSample() {
+    previousFrame = sampleStart = undefined;
+    sampleFrames = slowFrames = healthyWindows = 0;
+    lastDrawAt = -Infinity;
+  }
+
+  function adaptQuality(now) {
+    if (sampleStart === undefined || now < previousFrame) {
+      sampleStart = previousFrame = now;
+      sampleFrames = slowFrames = 0;
+      return;
+    }
+    if (now - previousFrame >= (quality ? 43 : 25)) slowFrames++;
+    previousFrame = now;
+    sampleFrames++;
+    if (now - sampleStart < 1000) return;
+
+    const overloaded = slowFrames >= 3 && slowFrames * 3 >= sampleFrames;
+    const steady = slowFrames === 0 && sampleFrames * 1000 >= (now - sampleStart) * 52;
+    healthyWindows = steady ? healthyWindows + 1 : 0;
+    sampleStart = now;
+    sampleFrames = slowFrames = 0;
+
+    const next = overloaded && game.scene === 'play' ? Math.min(quality + 1, RENDER_LEVELS.length - 1)
+      : healthyWindows >= 5 && game.scene !== 'play' ? Math.max(0, quality - 1) : quality;
+    if (next === quality) return;
+    quality = next;
+    healthyWindows = 0;
+    lastDrawAt = -Infinity;
+    game.setParticleDrawLimit(RENDER_LEVELS[quality].particles);
+    fit();
+  }
+
   function frame() {
-    game.tick();
+    if (visible && redesigned) {
+      const now = Date.now();
+      adaptQuality(now);
+      const draw = now - lastDrawAt >= 1000 / RENDER_LEVELS[quality].fps - 2;
+      if (draw) lastDrawAt = now;
+      game.tick(draw, MAX_STEPS_PER_FRAME);
+    } else if (visible) game.tick();
     requestAnimationFrame(frame);
   }
   game.drawFrame();

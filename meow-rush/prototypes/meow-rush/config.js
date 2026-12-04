@@ -94,9 +94,72 @@ const meowChapters = [
 ];
 meowConfig.beyond_last_step = { value: 0.35, min: 0, max: 2, step: 0.05 }; // each repeat of the last chapter: +35% hp, boss and gold
 
+const meowRedesign = {
+  experienceCosts: [8, 20, 34, 52, 74, 100, 128, 160],
+  openingMagnet: 220,
+  regularEnemyLimit: 134,
+  enemyLimit: 160,
+  cosmetics: {
+    skins: [
+      { name: '原版服装', chapter: 0 },
+      { name: '薄荷围巾', chapter: 1 },
+      { name: '草莓雨衣', chapter: 3 },
+    ],
+    hat: { key: 'hat', name: '可可探险帽', chapter: 4 },
+    effects: [
+      { key: 'effect', name: '糖晶星尾', chapter: 2 },
+      { key: 'clawEffect', name: '莓果猫爪', chapter: 3 },
+      { key: 'waveEffect', name: '薄荷波纹', chapter: 5 },
+    ],
+  },
+  bossHealth: 1800,
+  weapons: {
+    star: { cooldown: 0.48, damage: 18, meteorCooldown: 2.4, evolutionLevel: 4 },
+    fish: { radius: 75, spin: 3.8, damage: 14 },
+    wave: { cooldown: 2.4, cooldownStep: 0.27, warning: 0.23, damage: 13 },
+    claw: { cooldown: 1.2, length: 265, windup: 0.11, damage: 27, evolutionLevel: 4 },
+    yarn: { cooldown: 1.95, fuse: 0.32, radius: 106, damage: 28 },
+  },
+  // at is the telegraph time, bearing is relative to the cat's direction.
+  chapters: [
+    { arrival: 130, limit: 55, boss: 1, rate: 0.83, rest: 1.2, waves: [
+      { at: 23, kind: 'lollipop', mode: 'flank', count: 8, label: '侧面有快怪！' },
+      { at: 49, kind: 'jelly', mode: 'cache', count: 7, label: '大颗经验糖 · 绕行也可以' },
+      { at: 77, kind: 'jelly', mode: 'gap', count: 18, label: '糖果潮来了，找到缺口！' },
+      { at: 103, kind: 'mint', mode: 'flank', count: 2, elite: true, label: '精英薄荷糖来了！' },
+    ] },
+    { arrival: 132, limit: 55, boss: 1.13, rate: 0.82, rest: 1.1, waves: [
+      { at: 15, kind: 'lollipop', mode: 'flank', count: 10, label: '左侧快怪！' },
+      { at: 35, kind: 'lollipop', mode: 'flank', count: 11, bearing: 1, label: '右侧快怪！' },
+      { at: 62, kind: 'jelly', mode: 'cache', count: 9, label: '绕开守怪，抢大颗糖' },
+      { at: 94, kind: 'lollipop', mode: 'gap', count: 20, label: '两侧夹击，走中间缺口！' },
+    ] },
+    { arrival: 132, limit: 55, boss: 1.24, rate: 0.81, rest: 1, waves: [
+      { at: 20, kind: 'jelly', mode: 'cluster', count: 16, label: '软糖群正在聚拢' },
+      { at: 45, kind: 'mint', mode: 'cache', count: 5, label: '大颗经验糖 · 薄荷怪守点' },
+      { at: 75, kind: 'jelly', mode: 'cluster', count: 25, bearing: 1, label: '密集怪群，注意走位！' },
+      { at: 103, kind: 'lollipop', mode: 'flank', count: 14, label: '快怪从侧面包来' },
+    ] },
+    { arrival: 134, limit: 58, boss: 1.37, rate: 0.79, rest: 0.95, waves: [
+      { at: 18, kind: 'mint', mode: 'flank', count: 6, label: '厚皮怪封住左边' },
+      { at: 41, kind: 'lollipop', mode: 'flank', count: 13, bearing: 1, label: '快怪从另一侧赶来！' },
+      { at: 68, kind: 'mint', mode: 'cache', count: 6, label: '大颗经验糖 · 找到空隙' },
+      { at: 102, kind: 'mint', mode: 'gap', count: 12, label: '薄荷怪合围，沿缺口穿过' },
+    ] },
+    { arrival: 135, limit: 60, boss: 1.52, rate: 0.78, rest: 0.85, waves: [
+      { at: 17, kind: 'lollipop', mode: 'flank', count: 12, label: '快怪先到，侧面来袭！' },
+      { at: 41, kind: 'jelly', mode: 'cluster', count: 22, label: '大厅前方出现密集怪群' },
+      { at: 64, kind: 'mint', mode: 'cache', count: 5, elite: true, label: '精英守住大颗经验糖' },
+      { at: 94, kind: 'lollipop', mode: 'gap', count: 22, label: '最后一波合围，快找缺口！' },
+      { at: 110, kind: 'mint', mode: 'flank', count: 3, bearing: 1, elite: true, label: '城堡精英从另一侧来袭' },
+    ] },
+  ],
+};
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { CONFIG: meowConfig, CHAPTERS: meowChapters };
+  module.exports = { CONFIG: meowConfig, CHAPTERS: meowChapters, REDESIGN: meowRedesign };
 } else {
   window.CONFIG = meowConfig;
   window.CHAPTERS = meowChapters;
+  window.MEOW_REDESIGN = meowRedesign;
 }

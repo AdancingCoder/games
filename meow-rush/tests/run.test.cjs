@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const createRun = require('../prototypes/meow-rush/run.js');
-const { CONFIG, CHAPTERS } = require('../prototypes/meow-rush/config.js');
+const { CONFIG, CHAPTERS, REDESIGN } = require('../prototypes/meow-rush/config.js');
 const { W, H } = require('../prototypes/meow-rush/field.js');
 
 const STEP = 1 / 60;
@@ -25,6 +25,38 @@ function fireTestShot(game, x = 0, y = 0) {
   game.state.shots.push({ x, y, vx: 0, vy: 0, dmg: 100000, pierce: 0, life: 1, hit: new Set(), size: 10, rot: 0 });
 }
 
+test('permanent upgrade previews match the purchased values and next run', () => {
+  const game = start({}, { storage: { read: () => '{"gold":80}', write() {} } });
+  const preview = Object.fromEntries(game.SHOP.map(({ key }) => [key, game.baseStat(key, game.meta[key] + 1)]));
+  assert.deepEqual(preview, { hp: 160, speed: 420, magnet: 204 });
+
+  for (const { key } of game.SHOP) game.buy(key);
+  for (const { key } of game.SHOP) assert.equal(game.baseStat(key), preview[key]);
+
+  game.reset();
+  assert.equal(game.state.player.maxHp, preview.hp);
+  game.updatePlay(STEP, { x: 1, y: 0 });
+  assert.equal(game.state.player.x, preview.speed * STEP);
+});
+
+test('an old explorer hat migrates to a separate slot and can be worn with the raincoat', () => {
+  let saved = JSON.stringify({ completed: 4, unlocked: 4, skin: 3, effect: 1 });
+  const options = {
+    redesign: REDESIGN, campaignOnly: true,
+    storage: { read: () => saved, write: (_, value) => { saved = value; } },
+  };
+  const game = start({}, options);
+  assert.equal(game.meta.skin, 0);
+  assert.equal(game.meta.hat, 1);
+  assert.equal(game.meta.effect, 1);
+
+  game.meta.skin = 2;
+  game.saveMeta();
+  const reopened = start({}, options);
+  assert.equal(reopened.meta.skin, 2);
+  assert.equal(reopened.meta.hat, 1);
+});
+
 function killJelly(game, id) {
   game.state.enemies.push({
     id, kind: 'jelly', x: 350, y: 0, hp: 10, r: 26, speed: 0, kx: 0, ky: 0,
@@ -33,6 +65,49 @@ function killJelly(game, id) {
   fireTestShot(game, 350, 0);
   game.updatePlay(STEP, idle);
 }
+
+test('the redesigned star evolution alternates radial and aimed volleys', () => {
+  const game = start({}, { redesign: REDESIGN });
+  const s = game.state;
+  s.weapons.star = 4;
+  s.weapons.boots = 1;
+  s.evolved = true;
+  s.timers.star = 0;
+
+  game.updatePlay(STEP, idle);
+  assert.equal(s.shots.filter(shot => shot.followsPlayer).length, 6);
+  assert(s.meteorAt > s.t);
+  s.shots.length = 0;
+  s.timers.star = 0;
+
+  game.updatePlay(STEP, idle);
+  assert.equal(s.shots.length, 2);
+  assert(s.shots.every(shot => !shot.followsPlayer));
+});
+
+test('the redesigned campaign carries forward old progress and unlocks its first outfit', () => {
+  let saved = JSON.stringify({ cur: 1, unlocked: 1, gold: 39, sensitivity: 4 });
+  const game = start({}, {
+    redesign: REDESIGN, campaignOnly: true,
+    storage: { read: () => saved, write: (_, value) => { saved = value; } },
+  });
+  assert.equal(game.meta.completed, 1);
+  assert.equal(game.state.chapter, 1);
+  assert.equal(game.meta.gold, 39);
+  assert.equal(game.meta.sensitivity, 4);
+  assert.equal(game.meta.skin, 0);
+
+  game.state.t = game.bossArrival();
+  game.updatePlay(STEP, idle);
+  fireTestShot(game, game.state.boss.x, game.state.boss.y);
+  game.updatePlay(STEP, idle);
+
+  assert.equal(game.scene, 'results');
+  const result = JSON.parse(saved);
+  assert.equal(result.completed, 2);
+  assert.equal(result.unlocked, 2);
+  assert.equal(result.version, 2);
+});
 
 test('evolved star volleys stay centered when the cat sprints and changes direction', () => {
   const game = start();
@@ -72,7 +147,8 @@ test('dragging out the Boss fight ends in defeat and adds no farming coins', () 
 });
 
 test('defeating the Boss on the last step still pays the Boss bonus', () => {
-  const game = start({ boss_time: 20, boss_timeout: 2 });
+  const clips = [];
+  const game = start({ boss_time: 20, boss_timeout: 2 }, { playEffect: name => clips.push(name) });
   game.state.t = 20;
   game.updatePlay(STEP, idle);
   const boss = game.state.boss;
@@ -81,6 +157,8 @@ test('defeating the Boss on the last step still pays the Boss bonus', () => {
   game.updatePlay(STEP, idle);
   assert.equal(game.scene, 'results');
   assert.equal(game.meta.gold, 52);
+  assert.equal(clips.at(-1), 'clear');
+  assert.equal(clips.filter(name => name === 'clear').length, 1);
 });
 
 test('ordinary enemies only drop healing at low health, with one heart and a cooldown', () => {

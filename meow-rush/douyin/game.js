@@ -1,6 +1,7 @@
 'use strict';
 
 const startMiniGame = require('./mini-game.js');
+const createSoundPlayer = require('./audio.js');
 
 const sidebar = {
   available: false,
@@ -26,5 +27,7 @@ const sidebar = {
 sidebar.onShow(tt.getLaunchOptionsSync ? tt.getLaunchOptionsSync() : {});
 startMiniGame(tt, {
   createAudioContext: tt.getAudioContext ? () => tt.getAudioContext() : null,
+  soundPlayer: createSoundPlayer(tt),
+  redesigned: true,
   sidebar,
 });

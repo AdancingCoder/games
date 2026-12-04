@@ -1,6 +1,6 @@
 'use strict';
 
-const { copyFileSync, mkdirSync, statSync, writeFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, readdirSync, statSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { parseArgs } = require('node:util');
 
@@ -41,6 +41,13 @@ function build(defaultPlatform) {
     [prototype, 'mini-game.js'],
     ...SPRITE_NAMES.map(name => [prototype, `assets/${name}.png`]),
   ];
+  if (target === 'douyin') {
+    files.push([sourceDir, 'audio.js']);
+    for (const name of readdirSync(join(sourceDir, 'assets', 'audio')).filter(name => name.endsWith('.mp3'))) {
+      files.push([sourceDir, `assets/audio/${name}`]);
+    }
+    mkdirSync(join(output, 'assets', 'audio'), { recursive: true });
+  }
   for (const [source, file] of files) statSync(join(source, file));
 
   mkdirSync(join(output, 'assets'), { recursive: true });
