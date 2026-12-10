@@ -2,12 +2,14 @@
 
 function createMeowRun({
   CONFIG, CHAPTERS, W, H, viewport, storage, tone, playEffect, redesign, campaignOnly = false, fixedSeed, initialScene = 'title',
+  rewardedAdReady,
 }) {
   const tune = new Proxy({}, { get: (_, key) => CONFIG[key].value });
   const maxChapter = campaignOnly ? CHAPTERS.length - 1 : Infinity;
   const arsenal = redesign?.weapons;
   const bootsBonus = arsenal ? 0.05 : tune.boots_bonus;
   const trial = redesign?.trial;
+  const adRules = redesign?.rewardedAds;
   const view = viewport || { left: 0, top: 0, right: W, bottom: H };
 
   let seed;
@@ -45,7 +47,8 @@ function createMeowRun({
   // unlocked: the highest chapter index reached; cur: the one the next run plays; runs: seeds each run
   const META_KEY = 'meow-rush-meta';
   const META_BACKUP_KEY = `${META_KEY}-backup`;
-  const META_DEFAULT = { gold: 0, hp: 0, speed: 0, magnet: 0, best: 0, unlocked: 0, cur: 0, runs: 0, sensitivity: 3, muted: 0, sidebarRewardClaimed: 0 };
+  const META_DEFAULT = { gold: 0, hp: 0, speed: 0, magnet: 0, best: 0, unlocked: 0, cur: 0, runs: 0, sensitivity: 3, muted: 0, sidebarRewardClaimed: 0,
+    rewardedAdDay: 0, rewardedAdCount: 0, rewardedAdAt: 0 };
   const saveSession = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   let saveSequence = 0, saveError = '', saving = false, pendingSave = null;
 
@@ -284,6 +287,7 @@ function createMeowRun({
       spawnAcc: 0, nextSurround: tune.surround_every, eliteDone: false, boss: null, bossSpawned: false,
       bossStartedAt: 0, bossEndsAt: 0, killsAtBoss: 0,
       pendingLv: 0, nextLevelAt: 0, cards: null, sel: 0, shake: 0, endT: 0, chapter: playingTrial ? CHAPTERS.length - 1 : meta.cur,
+      firstRun: meta.runs === 0, settled: false, adShown: false, adGold: 0, revived: false,
       banner: { text: meta.runs ? `第 ${meta.cur + 1} 关 · ${chapterAt(meta.cur).name}` : '按住屏幕拖动，攻击全自动', t: 3.5 },
     };
     if (redesign) Object.assign(state, { waveIndex: 0, forecast: null, cache: null, clawEvolved: false,
@@ -822,12 +826,15 @@ function createMeowRun({
     state.shake = Math.min(1, state.shake + 0.35); sfx.hurt();
     events.push({ type: 'hurt', hp: p.hp });
     if (p.hp > 0) return false;
-    endRun(false);
+    if (canOfferRevive()) {
+      state.endT = 0;
+      scene = 'revive';
+    } else endRun(false);
     return true;
   }
 
   function updatePlay(dt, movement) {
-    if (saving || saveError) return;
+    if (saving || saveError || scene === 'revive') return;
     const p = state.player;
     if (state.trial) state.fxBudget = state.bossSpawned ? 28 : 44;
     state.t += dt; popBudget -= dt; state.shake = Math.max(0, state.shake - dt * 2.5);
@@ -1366,9 +1373,70 @@ function createMeowRun({
   function settleTrial() {
     if (state.trial && scene === 'pause') endRun(true);
   }
+  function adDay(now) { return Math.floor((now + 8 * 3600000) / 86400000); }
+  function canOfferAd(now) {
+    if (!adRules || state.adShown || saving || saveError || !rewardedAdReady?.()) return false;
+    if (meta.rewardedAdAt && now - meta.rewardedAdAt < adRules.cooldownMs) return false;
+    return meta.rewardedAdDay !== adDay(now) || meta.rewardedAdCount < adRules.dailyLimit;
+  }
+  function canOfferRevive() {
+    if (!canOfferAd(Date.now())) return false;
+    const s = state, rules = adRules.chapterRevive;
+    if (s.trial) return s.trialRounds >= adRules.trialRevive.minRounds;
+    return s.chapter + 1 >= rules.firstChapter && s.t >= rules.minTime
+      && (!s.bossSpawned || s.bossEndsAt - s.t >= rules.minBossTimeLeft);
+  }
+  function settlementAdGold() {
+    const s = state;
+    if (!s.settled || s.trial || s.firstRun || !canOfferAd(Date.now())) return 0;
+    const rules = adRules.settlement;
+    if ((!s.won && s.t < rules.minTime) || s.goldEarned < rules.minGold) return 0;
+    return Math.min(rules.cap, Math.floor(s.goldEarned * rules.rate));
+  }
+  function beginRewardedAd(placement) {
+    const s = state, offerScene = scene;
+    const revive = placement === 'revive';
+    const gold = placement === 'settlement' && (scene === 'over' || scene === 'results') ? settlementAdGold() : 0;
+    if (revive ? scene !== 'revive' || !canOfferRevive() : !gold) return null;
+    let handled = false;
+    return outcome => {
+      if (handled || state !== s || scene !== offerScene || s.adShown) return;
+      handled = true;
+      if (outcome !== 'completed' && outcome !== 'closed') return;
+      s.adShown = true;
+      if (outcome === 'closed') return;
+      const now = Date.now(), day = adDay(now);
+      // This operation and its existing retry ID commit the reward and frequency limit together.
+      updateMeta(progress => {
+        progress.gold += gold;
+        progress.rewardedAdCount = progress.rewardedAdDay === day ? progress.rewardedAdCount + 1 : 1;
+        progress.rewardedAdDay = day;
+        progress.rewardedAdAt = now;
+      }, () => {
+        if (revive) {
+          const rules = s.trial ? adRules.trialRevive : adRules.chapterRevive;
+          s.player.hp = Math.ceil(s.player.maxHp * rules.health);
+          s.player.iframe = rules.protection;
+          s.player.moving = 0;
+          s.revived = true;
+          s.endT = 0;
+          s.shake = 0;
+        } else s.adGold = gold;
+      });
+    };
+  }
+  function continueRevivedRun() {
+    if (scene !== 'revive' || !state.revived || saving || saveError) return;
+    scene = 'play';
+    addBanner(`复活保护 · ${state.player.iframe} 秒`, state.player.iframe);
+  }
+  function declineRevive() {
+    if (scene === 'revive' && !state.revived) endRun(false);
+  }
   function endRun(won, lossMessage = '小猫被糖果淹没了…') {
     if (scene === 'results' || scene === 'over') return;
     const s = state; s.won = won;
+    s.endT = 0;
     s.gained = won ? (s.trial ? '本次试炼结束' : `第 ${s.chapter + 1} 关通关！`) : lossMessage;
     scene = won ? 'results' : 'over';
     saveRunProgress(s, true);
@@ -1386,11 +1454,11 @@ function createMeowRun({
     updateMeta(progress => {
       progress.gold += credit;
       if (final) progress.runs++;
-      if (s.trial) {
+      if (s.trial && !s.revived) {
         progress.trialSurvival = Math.max(progress.trialSurvival, recordTime);
         progress.trialBossRecord = Math.max(progress.trialBossRecord, bossCount);
         progress.trialRoundRecord = Math.max(progress.trialRoundRecord, rounds);
-      } else {
+      } else if (!s.trial) {
         progress.best = Math.max(progress.best, recordTime);
         if (s.won) progress.unlocked = Math.min(maxChapter, Math.max(progress.unlocked, s.chapter + 1));
         if (s.won && redesign) progress.completed = Math.min(CHAPTERS.length, Math.max(progress.completed, s.chapter + 1));
@@ -1399,6 +1467,7 @@ function createMeowRun({
       if (s.trial) s.bankedGold = gold;
       if (final) {
         s.goldEarned = gold;
+        s.settled = true;
         events.push({ type: 'end', won: s.won, gold });
       } else events.push({ type: 'trial-checkpoint', round: rounds, gold: credit });
     });
@@ -1427,6 +1496,7 @@ function createMeowRun({
     get saveStatus() { return saving ? 'saving' : saveError; },
     get hasNextChapter() { return !state.trial && state.chapter < maxChapter; },
     reset, updatePlay, chapterAt, pickCard, toggleCardPin, canReroll, rerollCards, trialUnlocked, settleTrial, baseStat, shopCost, buy, updateMeta, retrySave, refreshMeta,
+    canOfferRevive, settlementAdGold, beginRewardedAd, continueRevivedRun, declineRevive,
   };
 }
 

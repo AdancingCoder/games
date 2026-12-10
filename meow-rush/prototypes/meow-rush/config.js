@@ -95,6 +95,12 @@ const meowChapters = [
 meowConfig.beyond_last_step = { value: 0.35, min: 0, max: 2, step: 0.05 }; // each repeat of the last chapter: +35% hp, boss and gold
 
 const meowRedesign = {
+  rewardedAds: {
+    dailyLimit: 3, cooldownMs: 5 * 60 * 1000,
+    settlement: { minTime: 90, minGold: 20, rate: 0.5, cap: 40 },
+    chapterRevive: { firstChapter: 2, minTime: 60, minBossTimeLeft: 5, health: 0.4, protection: 2 },
+    trialRevive: { minRounds: 1, health: 0.5, protection: 3 },
+  },
   experienceCosts: [8, 20, 34, 52, 74, 100, 128, 160],
   openingMagnet: 220,
   regularEnemyLimit: 134,

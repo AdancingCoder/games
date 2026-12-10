@@ -60,6 +60,181 @@ test('an old explorer hat migrates to a separate slot and can be worn with the r
 
 const META_KEY = 'meow-rush-meta';
 
+function lethalContact(game) {
+  const { state } = game;
+  state.player.hp = 1;
+  state.player.iframe = 0;
+  state.enemies.unshift({ id: 'test-contact', kind: 'jelly', x: state.player.x, y: state.player.y, r: 26,
+    hp: 100, dmg: 10, speed: 0, kx: 0, ky: 0, wob: 0, flash: 0, fishCd: 0 });
+  game.updatePlay(STEP, idle);
+}
+
+test('a rewarded chapter revive freezes the boss and can retry the same write after an uncertain commit', () => {
+  const data = new Map([[META_KEY, '{"gold":30,"unlocked":1,"cur":1,"runs":1}']]);
+  let failWrite = true;
+  const game = start({}, { redesign: REDESIGN, rewardedAdReady: () => true, storage: {
+    read: key => data.get(key),
+    write(key, value) {
+      data.set(key, value);
+      if (key === META_KEY && failWrite) throw new Error('Missing write acknowledgement');
+    },
+  } });
+  game.state.t = game.bossArrival();
+  game.updatePlay(STEP, idle);
+  lethalContact(game);
+  assert.equal(game.scene, 'revive');
+  const { t, bossEndsAt, boss, weapons } = game.state;
+  game.updatePlay(3, idle);
+  assert.equal(game.state.t, t);
+  assert.deepEqual([game.meta.gold, game.meta.runs], [30, 1]);
+
+  const reward = game.beginRewardedAd('revive');
+  reward('completed');
+  reward('completed');
+  assert.equal(game.saveStatus, 'write');
+  assert.equal(game.state.player.hp, 0);
+  assert.equal(JSON.parse(data.get(META_KEY)).rewardedAdCount, 1);
+  failWrite = false;
+  game.retrySave();
+  assert.equal(game.meta.rewardedAdCount, 1);
+  assert.equal(game.state.player.hp, Math.ceil(game.state.player.maxHp * 0.4));
+  assert.equal(game.state.player.iframe, 2);
+  assert.equal(game.state.boss, boss);
+  assert.equal(game.state.weapons, weapons);
+  assert.equal(game.state.bossEndsAt, bossEndsAt);
+  assert.equal(game.state.t, t);
+
+  game.continueRevivedRun();
+  assert.equal(game.scene, 'play');
+  game.updatePlay(STEP, idle);
+  assert.equal(game.state.player.hp, Math.ceil(game.state.player.maxHp * 0.4));
+  lethalContact(game);
+  assert.equal(game.scene, 'over');
+  assert.equal(game.meta.runs, 2);
+  assert.equal(game.settlementAdGold(), 0);
+});
+
+test('an interrupted revive can be skipped and the following reward callback cannot settle it twice', () => {
+  const startChapter = (chapter, ready = true) => start({}, { redesign: REDESIGN,
+    rewardedAdReady: () => ready,
+    storage: { read: () => JSON.stringify({ cur: chapter, unlocked: chapter, runs: 1 }), write() {} },
+  });
+  for (const game of [startChapter(0), startChapter(1, false)]) {
+    game.state.t = 65;
+    lethalContact(game);
+    assert.equal(game.scene, 'over');
+  }
+  const timedOut = startChapter(1);
+  timedOut.state.t = timedOut.bossArrival();
+  timedOut.updatePlay(STEP, idle);
+  timedOut.state.t = timedOut.state.bossEndsAt;
+  timedOut.state.player.iframe = 1;
+  timedOut.updatePlay(STEP, idle);
+  assert.equal(timedOut.scene, 'over');
+
+  const game = startChapter(1);
+  game.state.t = 100;
+  lethalContact(game);
+  assert.equal(game.scene, 'revive');
+  game.beginRewardedAd('revive')('unavailable');
+  const reward = game.beginRewardedAd('revive');
+  reward('closed');
+  reward('completed');
+  assert.equal(game.state.player.hp, 0);
+  assert.equal(game.beginRewardedAd('revive'), null);
+  game.declineRevive();
+  game.declineRevive();
+  assert.equal(game.scene, 'over');
+  assert.equal(game.meta.runs, 2);
+  assert.equal(game.settlementAdGold(), 0);
+});
+
+test('a trial revive preserves checkpoints, pays final gold once and leaves the unassisted record intact', () => {
+  const data = new Map([[META_KEY, '{"completed":5,"gold":12}']]);
+  const game = start({}, { redesign: REDESIGN, campaignOnly: true, rewardedAdReady: () => true,
+    storage: { read: key => data.get(key), write: (key, value) => data.set(key, value) },
+  });
+  game.reset('trial');
+  assert.equal(game.canOfferRevive(), false);
+  const s = game.state;
+  s.player.iframe = 1000;
+  s.t = game.bossArrival();
+  game.updatePlay(STEP, idle);
+  fireTestShot(game, s.boss.x, s.boss.y);
+  game.updatePlay(STEP, idle);
+  if (game.scene === 'levelup') game.pickCard(0);
+  const record = game.meta.trialSurvival, banked = s.bankedGold;
+  assert.equal(s.trialRounds, 1);
+  assert.equal(game.meta.gold, 12 + banked);
+
+  s.t = s.nextTrialBoss;
+  game.updatePlay(STEP, idle);
+  s.t = s.trialEntryAt;
+  game.updatePlay(STEP, idle);
+  if (game.scene === 'levelup') game.pickCard(0);
+  lethalContact(game);
+  assert.equal(game.scene, 'revive');
+  game.beginRewardedAd('revive')('completed');
+  assert.equal(s.bankedGold, banked);
+  assert.equal(s.player.hp, Math.ceil(s.player.maxHp * 0.5));
+  assert.equal(s.player.iframe, 3);
+  game.continueRevivedRun();
+  for (const boss of [...s.trialBossGroup]) {
+    fireTestShot(game, boss.x, boss.y);
+    game.updatePlay(STEP, idle);
+    if (game.scene === 'levelup') game.pickCard(0);
+  }
+  assert.equal(s.trialRounds, 2);
+  assert(game.meta.gold > 12 + banked);
+  game.scene = 'pause';
+  game.settleTrial();
+  game.settleTrial();
+  const saved = JSON.parse(data.get(META_KEY));
+  assert.equal(saved.gold, 12 + s.goldEarned);
+  assert.equal(saved.runs, 1);
+  assert.equal(saved.trialSurvival, record);
+  assert.deepEqual([saved.trialRoundRecord, saved.trialBossRecord], [1, 1]);
+  assert.equal(game.settlementAdGold(), 0);
+});
+
+test('settlement rewards add capped gold once and share persistent day and cooldown limits', t => {
+  let now = Date.UTC(2026, 11, 10, 9);
+  t.mock.method(Date, 'now', () => now);
+  const data = new Map([[META_KEY, '{"unlocked":1,"cur":1,"runs":1}']]);
+  const options = { redesign: REDESIGN, rewardedAdReady: () => true,
+    storage: { read: key => data.get(key), write: (key, value) => data.set(key, value) },
+  };
+  function win() {
+    const game = start({}, options);
+    game.state.t = game.bossArrival();
+    game.updatePlay(STEP, idle);
+    fireTestShot(game, game.state.boss.x, game.state.boss.y);
+    game.updatePlay(STEP, idle);
+    assert.equal(game.scene, 'results');
+    return game;
+  }
+  for (let view = 1; view <= 3; view++) {
+    const game = win();
+    const balance = game.meta.gold;
+    assert.equal(game.settlementAdGold(), 40);
+    const reward = game.beginRewardedAd('settlement');
+    reward('completed');
+    reward('completed');
+    assert.equal(game.meta.gold, balance + 40);
+    assert.equal(game.meta.rewardedAdCount, view);
+    assert.equal(game.state.adGold, 40);
+    assert.equal(win().settlementAdGold(), 0);
+    now += 5 * 60 * 1000;
+  }
+  assert.equal(win().settlementAdGold(), 0);
+  const chapter = start({}, options);
+  chapter.state.t = 100;
+  lethalContact(chapter);
+  assert.equal(chapter.scene, 'over');
+  now = Date.UTC(2026, 11, 10, 16);
+  assert.equal(win().settlementAdGold(), 40);
+});
+
 test('a transient read failure protects the original save until a successful retry', () => {
   const original = '{"gold":120,"unlocked":4,"completed":5}';
   const data = new Map([[META_KEY, original]]);

@@ -12,7 +12,7 @@ const RENDER_LEVELS = [
 ];
 const MAX_STEPS_PER_FRAME = 4;
 
-module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, sidebar, redesigned = false } = {}) {
+module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, sidebar, rewardedAds, redesigned = false } = {}) {
   let game, visible = true;
   let quality = 0, healthyWindows = 0;
   let previousFrame, sampleStart, sampleFrames = 0, slowFrames = 0, lastDrawAt = -Infinity;
@@ -84,6 +84,7 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
     usePatterns: false,
     gameTitle: '橘猫冲出糖果潮',
     sidebar,
+    rewardedAds,
   });
 
   function logicalPoint(touch) {

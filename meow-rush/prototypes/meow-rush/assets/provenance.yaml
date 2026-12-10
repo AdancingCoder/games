@@ -11,7 +11,7 @@
 #   placeholder: true         # until it is replaced; leave the line out otherwise
 # V1.1.0 的薄荷围巾与糖晶星尾由 ../meow-game.js 中的 Canvas 2D 图形绘制，沿用原创橘猫和星弹造型。
 # V1.1.2 的草莓雨衣、可可探险帽、莓果猫爪和薄荷波纹同样由游戏代码绘制。
-# ../../douyin/assets/audio/ 的 pop、gem、upgrade、burst、boss、wave、claw 为 V1.1.6 原创木琴、铃声和打击短音，由衰减谐波与低通噪声合成，FFmpeg 转码为 44.1 kHz。
+# audio/ 的 pop、gem、upgrade、burst、boss、wave、claw 为 V1.1.6 原创木琴、铃声和打击短音，由衰减谐波与低通噪声合成，FFmpeg 转码为 44.1 kHz。
 - path: assets/hero.png
   origin: you
   tool: "igp 创意生图（nano2），tools/asset-pipeline/cutout.js 抠图"
@@ -63,19 +63,19 @@
   tool: "Codex 内置 imagegen，以 assets/hero.png 的原创橘猫为参考生成微信头像"
   date: 2026-11-27
   ships: false
-- path: ../../douyin/assets/audio/start.mp3
+- path: audio/start.mp3
   origin: licensed
   source: {vendor: "Kerzoven", product: "Cat Purr & Meow / cat_softmew.wav", url: "https://opengameart.org/content/cat-purr-meow"}
   licence: {id: CC0-1.0}
   tool: "FFmpeg 截取 0.32–1.02 秒，滤波、淡入淡出及响度平衡"
   ships: true
-- path: ../../douyin/assets/audio/hurt.mp3
+- path: audio/hurt.mp3
   origin: licensed
   source: {vendor: "Kerzoven", product: "Cat Purr & Meow / cat_mewfood.wav", url: "https://opengameart.org/content/cat-purr-meow"}
   licence: {id: CC0-1.0}
   tool: "FFmpeg 截取 0.53–0.85 秒，滤波、淡入淡出及响度平衡"
   ships: true
-- path: ../../douyin/assets/audio/clear.mp3
+- path: audio/clear.mp3
   origin: licensed
   source: {vendor: "Kerzoven", product: "Cat Purr & Meow / cat_mewpurr.wav", url: "https://opengameart.org/content/cat-purr-meow"}
   licence: {id: CC0-1.0}

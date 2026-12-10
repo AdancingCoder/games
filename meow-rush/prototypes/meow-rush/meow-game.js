@@ -4,12 +4,13 @@ function createMeowGame({
   CONFIG, CHAPTERS, field, createRun, ctx, createCanvas, createImage, createAudioContext, storage, clock,
   present = draw => draw(), spriteSource = name => 'assets/' + name + '.png', usePatterns = true,
   campaignOnly = false, touchOnly = false, showAssetStatus = false, fixedSeed, initialScene,
-  gameTitle = '喵喵冲冲冲', sidebar, redesign, soundPlayer, viewport,
+  gameTitle = '喵喵冲冲冲', sidebar, redesign, soundPlayer, rewardedAds, viewport,
 }) {
   const { W, H, SPRITE_NAMES, paintGround, joystickInput, drawJoystick } = field;
   const view = viewport || { left: 0, top: 0, right: W, bottom: H, safeTop: 0, safeBottom: H };
   const run = createRun({
     CONFIG, CHAPTERS, W, H, viewport: view, storage, tone, playEffect: soundPlayer && playEffect, redesign, campaignOnly, fixedSeed, initialScene,
+    rewardedAdReady: rewardedAds && (() => rewardedAds.ready),
   });
   const { tune, meta, KINDS, GEM, SHOP, events, reset, chapterAt, pickCard, baseStat, shopCost, buy, updateMeta, fishPositions, bossArrival, bootsBonus } = run;
   const STEP = 1 / 60;
@@ -208,8 +209,10 @@ function createMeowGame({
   const pressed = code => hit.has(code);
   let pointerId = null, joy = null, tap = null;
   let cardPress = null, cardRelease = -1, cardLock = 0;
+  let adBusy = false, adNotice;
 
   function pointerStart(id, point) {
+    if (adBusy) return false;
     const playing = run.scene === 'play' || run.scene === 'pause';
     const top = playing ? view.safeTop : 0, bottom = playing ? view.safeBottom : H;
     if (pointerId !== null || !inRect(point, view.left, top, view.right - view.left, bottom - top)) return false;
@@ -293,7 +296,7 @@ function createMeowGame({
   }
   function syncVolume() {
     if (meta.muted) soundPlayer?.stop();
-    if (audio) audio.out.gain.value = meta.muted ? 0 : tune.volume;
+    if (audio) audio.out.gain.value = meta.muted || adBusy ? 0 : tune.volume;
   }
   function tone(freq, dur, type = 'square', vol = 0.3, delay = 0) {
     if (!audio || audioUnavailable || meta.muted || suspended) return;
@@ -760,6 +763,31 @@ function createMeowGame({
     if (selected === meta.sensitivity) return;
     updateMeta(progress => { progress.sensitivity = selected; });
   }
+  const SETTLEMENT_AD = { x: 120, y: 1170, w: 480, h: 80 };
+  const REVIVE_AD = { x: 140, y: 606, w: 440, h: 92 };
+  const REVIVE_DECLINE = { x: 200, y: 722, w: 320, h: 78 };
+  const tapIn = (point, { x, y, w, h }) => inRect(point, x, y, w, h);
+  const noticeFor = placement => adNotice?.state === run.state && adNotice.placement === placement ? adNotice.text : '';
+
+  async function showRewardedAd(placement) {
+    const applyOutcome = run.beginRewardedAd(placement);
+    if (!applyOutcome) return;
+    adBusy = true;
+    adNotice = { placement, state: run.state, text: '正在打开广告…' };
+    clearInput();
+    soundPlayer?.stop();
+    syncVolume();
+    drawFrame();
+    let outcome;
+    try { outcome = await rewardedAds.watch(); } catch { outcome = 'unavailable'; }
+    applyOutcome(outcome);
+    adNotice.text = outcome === 'closed' ? '广告未播完，本次未获得奖励' : outcome === 'unavailable' ? '广告暂不可用' : '';
+    adBusy = false;
+    clearInput();
+    syncVolume();
+    resetClock();
+  }
+
   function drawEnd() {
     drawPlay(); dim(0.62); const s = run.state;
     text(s.trial ? `过 ${s.trialRounds} 轮 · 击败 ${s.trialBosses} 只大魔王` : `第 ${s.chapter + 1} 关 · ${chapterAt(s.chapter).name}`, W / 2, 140, 28, '#e6fff0');
@@ -785,14 +813,24 @@ function createMeowGame({
     if (hasNext) { button(60, 940, 280, 110, '重玩本关', '#8fc7ff', 36); button(380, 940, 280, 110, '下一关 →', '#ff7aa8', 40); }
     else button(160, 940, 400, 110, s.trial ? '再挑战试炼' : s.won ? '重玩本关' : '再来一局！', '#ff7aa8', 44);
     if (campaignOnly) button(235, 1080, 250, 76, '返回选关', '#81917f', 32);
+    const gold = run.settlementAdGold();
+    if (gold && !adBusy) {
+      const { x, y, w, h } = SETTLEMENT_AD;
+      button(x, y, w, h, `看广告 · 额外 +${gold} 金币`, '#527e96', 30);
+      ctx.globalAlpha = 1;
+      return;
+    }
     ctx.globalAlpha = 1;
-    const hint = touchOnly ? '点卡片购买永久强化' : hasNext ? '点卡片购买 / 数字键 1-3 · Enter 下一关 · R 重玩' : '点卡片购买 / 数字键 1-3 · Enter 再来一局';
-    text(hint, W / 2, campaignOnly ? 1210 : 1110, 22, '#e6fff0');
+    const status = s.adGold ? `广告奖励 +${s.adGold} 金币` : noticeFor('settlement');
+    const hint = s.trial && s.revived ? '本局使用了复活 · 保留无复活纪录'
+      : touchOnly ? '点卡片购买永久强化' : hasNext ? '点卡片购买 / 数字键 1-3 · Enter 下一关 · R 重玩' : '点卡片购买 / 数字键 1-3 · Enter 再来一局';
+    text(status || hint, W / 2, campaignOnly ? 1210 : 1110, status ? 30 : 22, status ? '#fff27a' : '#e6fff0');
   }
   const endReady = () => run.state.endT >= tune.end_guard;
   function updateEnd(dt) {
     run.state.endT += dt; const t = takeTap();
     if (!endReady()) return;
+    if (tapIn(t, SETTLEMENT_AD) && run.settlementAdGold()) { void showRewardedAd('settlement'); return; }
     for (let i = 0; i < 3; i++) if (pressed(`Digit${i + 1}`) || inRect(t, 70, 510 + i * 130, 580, 110)) buy(SHOP[i].key);
     if (campaignOnly && inRect(t, 235, 1080, 250, 76)) { run.scene = 'title'; return; }
     const hasNext = run.state.won && run.hasNextChapter;
@@ -1103,12 +1141,42 @@ function createMeowGame({
         button(220, 788, 280, 88, '返回', '#ff7aa8', 38);
       },
     },
+    revive: {
+      update(dt) {
+        run.state.endT += dt;
+        const t = takeTap();
+        if (!endReady()) return;
+        if (run.state.revived) {
+          if (tapIn(t, REVIVE_AD)) { clearInput(); run.continueRevivedRun(); }
+        } else if (tapIn(t, REVIVE_DECLINE)) run.declineRevive();
+        else if (tapIn(t, REVIVE_AD)) void showRewardedAd('revive');
+      },
+      draw() {
+        drawPlay(); dim(0.62);
+        roundRect(48, 406, 624, 448, 30, '#fff7e4', '#583d30', 4);
+        const { revived, trial } = run.state;
+        const rules = trial ? redesign.rewardedAds.trialRevive : redesign.rewardedAds.chapterRevive;
+        const available = run.canOfferRevive();
+        const detail = revived ? '保护时间从继续战斗时开始'
+          : noticeFor('revive') || (available ? `恢复 ${Math.round(rules.health * 100)}% 生命，保护 ${rules.protection} 秒` : '广告暂不可用，可直接结算');
+        text(revived ? '复活成功' : '继续这一局？', W / 2, 490, 46, '#583d30', 'center', null);
+        text(detail, W / 2, 562, 28, '#694b38', 'center', null);
+        const ad = REVIVE_AD, decline = REVIVE_DECLINE;
+        ctx.globalAlpha = endReady() ? 1 : 0.45;
+        if (revived || (!adBusy && available)) {
+          button(ad.x, ad.y, ad.w, ad.h, revived ? '继续战斗' : '看广告 · 复活一次', '#527e96', 36);
+        }
+        if (!revived && !adBusy) button(decline.x, decline.y, decline.w, decline.h, '直接结算', '#81917f', 34);
+        ctx.globalAlpha = 1;
+      },
+    },
     over: { update: updateEnd, draw: drawEnd },
     results: { update: updateEnd, draw: drawEnd },
   };
 
   const SAVE_RETRY = { x: 205, y: 702, w: 310, h: 76 };
   function step() {
+    if (adBusy) return;
     if (run.saveStatus) {
       const t = takeTap(), r = SAVE_RETRY;
       if (run.saveStatus !== 'saving' && (pressed('Enter') || inRect(t, r.x, r.y, r.w, r.h))) {
@@ -1127,13 +1195,16 @@ function createMeowGame({
       cardRelease = -1;
       cardLock = 0.22;
     }
-    if (before === 'play' && run.scene !== 'play') joy = null;
+    if (before === 'play' && run.scene !== 'play') {
+      if (run.scene === 'revive') clearInput();
+      else joy = null;
+    }
     hit.clear();
   }
   let last = clock.now(), acc = 0;
   function resetClock() { last = clock.now(); acc = 0; }
   function tick(draw = true, maxSteps = Infinity) {
-    if (suspended) return;
+    if (suspended || adBusy) return;
     const now = clock.now();
     acc += Math.max(0, Math.min(now - last, 0.25));
     last = now;
@@ -1153,7 +1224,9 @@ function createMeowGame({
       text(status === 'saving' ? '正在保存' : status === 'read' ? '暂时无法读取存档' : '进度还没保存成功', W / 2, 540, 42, '#583d30', 'center', null);
       if (status !== 'saving') {
         text('点重试后继续', W / 2, 628, 27, '#694b38', 'center', null);
-        button(r.x, r.y, r.w, r.h, '重试', '#577b6c', 33);
+        const retryReward = adNotice?.state === run.state && run.state.adShown
+          && (run.scene === 'revive' ? !run.state.revived : adNotice.placement === 'settlement' && !run.state.adGold);
+        button(r.x, r.y, r.w, r.h, retryReward ? '重试到账' : '重试', '#577b6c', 33);
       }
     });
   }

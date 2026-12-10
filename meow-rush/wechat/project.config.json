@@ -2,5 +2,9 @@
   "appid": "touristappid",
   "projectname": "meow-rush",
   "compileType": "game",
-  "isGameTourist": true
+  "isGameTourist": true,
+  "setting": {
+    "es6": true,
+    "enhance": true
+  }
 }
