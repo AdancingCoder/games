@@ -2,6 +2,34 @@
 
 const params = new URLSearchParams(location.search);
 const redesign = params.get('redesign') === '1' ? window.MEOW_REDESIGN : undefined;
+const storageKey = key => redesign ? `${key}-redesign` : key;
+const saveLock = storageKey('meow-rush-meta');
+let saveDb;
+
+function openSaveLock() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('meow-rush-save-lock', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('locks');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      db.onversionchange = () => { db.close(); saveDb = null; };
+      resolve(db);
+    };
+  });
+}
+function saveTransaction(write) {
+  if (navigator.locks?.request) return navigator.locks.request(saveLock, write);
+  // A readwrite transaction holds an exclusive store lock across tabs, including on HTTP.
+  saveDb ??= openSaveLock().catch(error => { saveDb = null; throw error; });
+  return saveDb.then(db => new Promise((resolve, reject) => {
+    const request = db.transaction('locks', 'readwrite').objectStore('locks').get(saveLock);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      try { resolve(write()); } catch (error) { reject(error); }
+    };
+  }));
+}
 const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
 const { W, H } = meowField;
 const canvas = document.getElementById('game');
@@ -27,8 +55,9 @@ const game = window.game = createMeowGame({
   createImage: () => new Image(),
   createAudioContext: () => window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(),
   storage: {
-    read: key => localStorage.getItem(redesign ? key + '-redesign' : key),
-    write: (key, value) => localStorage.setItem(redesign ? key + '-redesign' : key, value),
+    read: key => localStorage.getItem(storageKey(key)),
+    write: (key, value) => localStorage.setItem(storageKey(key), value),
+    transaction: saveTransaction,
   },
   spriteSource: name => window.SPRITES?.[name] || 'assets/' + name + '.png',
   fixedSeed: Number(params.get('seed')),
@@ -46,7 +75,7 @@ canvas.addEventListener('pointerdown', event => {
 });
 canvas.addEventListener('pointermove', event => game.pointerMove(event.pointerId, toLogical(event)));
 const releasePointer = event => game.pointerEnd(event.pointerId);
-canvas.addEventListener('pointerup', releasePointer);
+canvas.addEventListener('pointerup', event => game.pointerEnd(event.pointerId, toLogical(event)));
 canvas.addEventListener('pointercancel', releasePointer);
 canvas.addEventListener('lostpointercapture', releasePointer);
 addEventListener('keydown', event => {
@@ -55,6 +84,7 @@ addEventListener('keydown', event => {
 });
 addEventListener('keyup', event => game.keyUp(event.code));
 addEventListener('blur', game.clearInput);
+addEventListener('storage', event => { if (event.key === saveLock || event.key === null) game.refreshStorage(); });
 addEventListener('tune', game.syncVolume);
 addEventListener('resize', () => { fit(); game.drawFrame(); });
 document.addEventListener('visibilitychange', () => document.hidden ? game.suspend() : game.resume());

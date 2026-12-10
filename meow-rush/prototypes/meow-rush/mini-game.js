@@ -6,9 +6,9 @@ const createRun = require('./run.js');
 const createMeowGame = require('./meow-game.js');
 const { W, H } = field;
 const RENDER_LEVELS = [
-  { pixelRatio: 2, fps: 60, particles: 500 },
-  { pixelRatio: 1.5, fps: 30, particles: 100 },
-  { pixelRatio: 1, fps: 30, particles: 36 },
+  { fps: 60, particles: 500 },
+  { fps: 30, particles: 100 },
+  { fps: 30, particles: 36 },
 ];
 const MAX_STEPS_PER_FRAME = 4;
 
@@ -26,6 +26,7 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
   const canvas = api.createCanvas();
   const ctx = canvas.getContext('2d');
   let scale, left, top, pixelRatio;
+  const viewport = { left: 0, top: 0, right: W, bottom: H, safeTop: 0, safeBottom: H };
   let finger = null;
 
   function fit() {
@@ -40,10 +41,14 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
     const areaHeight = maxBottom > minTop ? maxBottom - minTop : windowHeight;
 
     pixelRatio = info.pixelRatio || 1;
-    if (redesigned) pixelRatio = Math.min(RENDER_LEVELS[quality].pixelRatio, pixelRatio);
+    if (redesigned) pixelRatio = Math.min(2, pixelRatio);
     scale = Math.min(windowWidth / W, areaHeight / H);
     left = (windowWidth - W * scale) / 2;
     top = areaTop + (areaHeight - H * scale) / 2;
+    if (redesigned) {
+      Object.assign(viewport, { left: -left / scale, top: -top / scale, right: (windowWidth - left) / scale,
+        bottom: (windowHeight - top) / scale, safeTop: (areaTop - top) / scale, safeBottom: (areaTop + areaHeight - top) / scale });
+    }
     canvas.width = Math.round(windowWidth * pixelRatio);
     canvas.height = Math.round(windowHeight * pixelRatio);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -56,14 +61,14 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
     const ratio = scale * pixelRatio;
     ctx.setTransform(ratio, 0, 0, ratio, left * pixelRatio, top * pixelRatio);
     ctx.beginPath();
-    ctx.rect(0, 0, W, H);
+    ctx.rect(viewport.left, viewport.top, viewport.right - viewport.left, viewport.bottom - viewport.top);
     ctx.clip();
     try { draw(); } finally { ctx.restore(); }
   }
 
   fit();
   game = createMeowGame({
-    CONFIG, CHAPTERS, field, createRun, ctx, present, redesign: redesigned ? REDESIGN : undefined,
+    CONFIG, CHAPTERS, field, createRun, ctx, present, viewport, redesign: redesigned ? REDESIGN : undefined,
     createCanvas: () => api.createCanvas(),
     createImage: () => api.createImage(),
     createAudioContext,
@@ -99,14 +104,15 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
     const touch = changedTouches.find(point => point.identifier === finger);
     if (touch) game.pointerMove(finger, logicalPoint(touch));
   });
-  function releaseTouch({ touches = [] } = {}) {
+  function releaseTouch({ touches = [], changedTouches = [] } = {}, confirm = false) {
     if (finger !== null && !touches.some(point => point.identifier === finger)) {
-      game.pointerEnd(finger);
+      const touch = confirm && changedTouches.find(point => point.identifier === finger);
+      game.pointerEnd(finger, touch ? logicalPoint(touch) : undefined);
       finger = null;
     }
   }
-  api.onTouchEnd(releaseTouch);
-  api.onTouchCancel(releaseTouch);
+  api.onTouchEnd(event => releaseTouch(event, true));
+  api.onTouchCancel(event => releaseTouch(event));
   if (api.onWindowResize) api.onWindowResize(() => {
     finger = null;
     game.clearInput();
@@ -150,7 +156,6 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
     healthyWindows = 0;
     lastDrawAt = -Infinity;
     game.setParticleDrawLimit(RENDER_LEVELS[quality].particles);
-    fit();
   }
 
   function frame() {

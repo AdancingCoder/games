@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e171b">
+  <title>无限钟摆</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M7 8h26M12 8v17m16-17v17' fill='none' stroke='%2384ead3' stroke-width='3'/%3E%3Ccircle cx='12' cy='28' r='6' fill='%2384ead3'/%3E%3Ccircle cx='28' cy='28' r='6' fill='%2384ead3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="app" id="home">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>无限钟摆</span>
+      </div>
+      <div class="tools">
+        <button id="custom" class="button quiet" disabled>自选挑战</button>
+        <button id="sound" class="button quiet" aria-pressed="true" aria-label="声音">声音开</button>
+      </div>
+    </header>
+    <section class="home-panel">
+      <h1 id="home-title" tabindex="-1">选择关卡</h1>
+      <p>每关 4 次机会。命中越靠近靶心，得分越高。</p>
+      <nav id="levels" class="levels" aria-label="选择关卡"></nav>
+      <p class="rating-guide">三星 95–100 分 · 二星 90–94 分 · 一星 85–89 分</p>
+    </section>
+  </main>
+
+  <main class="app game" id="game" hidden>
+    <div class="heading">
+      <div>
+        <p class="chapter" id="chapter"></p>
+        <h1 id="title"></h1>
+      </div>
+      <div class="tools">
+        <button id="home-button" class="button quiet">选关</button>
+        <button id="pause" class="button quiet">暂停</button>
+      </div>
+    </div>
+
+    <section class="stage" aria-label="摆台">
+      <div class="stage-bar">
+        <ul class="materials" id="materials" aria-label="球的排列"></ul>
+        <div class="stage-info">
+          <span id="boost" aria-live="polite" hidden></span>
+          <span id="attempts"></span>
+        </div>
+      </div>
+      <canvas id="scene" aria-label="摆台。左方向键拉球，右方向键回推，回车松手。"
+        aria-describedby="hint" tabindex="0"></canvas>
+      <div class="stage-overlay" id="paused" hidden>
+        <div class="overlay-panel">
+          <h2>已暂停</h2>
+          <div class="actions">
+            <button class="button" id="reset">重开</button>
+            <button class="button primary" id="resume">继续</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="console" aria-label="操作提示与结果">
+      <div class="feedback" aria-live="polite">
+        <strong id="status"></strong>
+        <p id="hint"></p>
+      </div>
+      <div class="actions game-actions">
+        <button class="button primary" id="advance" hidden></button>
+      </div>
+    </section>
+    <p class="rotate-note">横过手机，可以看清整排球和靶带。</p>
+  </main>
+
+  <dialog id="custom-dialog">
+    <form id="custom-form">
+      <h2>自选挑战</h2>
+      <fieldset>
+        <legend>球材质（至少两种）</legend>
+        <div id="material-options" class="material-options"></div>
+      </fieldset>
+      <div class="settings">
+        <label>每题球数
+          <select name="count"><option>2</option><option>3</option><option selected>4</option><option>5</option></select>
+        </label>
+        <label>连打题数
+          <select name="rounds"><option>1</option><option selected>3</option><option>5</option></select>
+        </label>
+      </div>
+      <p id="custom-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="button" id="close-custom">取消</button>
+        <button class="button primary">开始挑战</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./src/app.mjs"></script>
+</body>
+</html>

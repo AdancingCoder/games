@@ -4,13 +4,14 @@ function createMeowGame({
   CONFIG, CHAPTERS, field, createRun, ctx, createCanvas, createImage, createAudioContext, storage, clock,
   present = draw => draw(), spriteSource = name => 'assets/' + name + '.png', usePatterns = true,
   campaignOnly = false, touchOnly = false, showAssetStatus = false, fixedSeed, initialScene,
-  gameTitle = '喵喵冲冲冲', sidebar, redesign, soundPlayer,
+  gameTitle = '喵喵冲冲冲', sidebar, redesign, soundPlayer, viewport,
 }) {
   const { W, H, SPRITE_NAMES, paintGround, joystickInput, drawJoystick } = field;
+  const view = viewport || { left: 0, top: 0, right: W, bottom: H, safeTop: 0, safeBottom: H };
   const run = createRun({
-    CONFIG, CHAPTERS, W, H, storage, tone, playEffect: soundPlayer && playEffect, redesign, campaignOnly, fixedSeed, initialScene,
+    CONFIG, CHAPTERS, W, H, viewport: view, storage, tone, playEffect: soundPlayer && playEffect, redesign, campaignOnly, fixedSeed, initialScene,
   });
-  const { tune, meta, KINDS, GEM, SHOP, events, reset, chapterAt, pickCard, baseStat, shopCost, buy, saveMeta, fishPositions, bossArrival, bootsBonus } = run;
+  const { tune, meta, KINDS, GEM, SHOP, events, reset, chapterAt, pickCard, baseStat, shopCost, buy, updateMeta, fishPositions, bossArrival, bootsBonus } = run;
   const STEP = 1 / 60;
   let particleDrawLimit = Infinity;
   const FONT = '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif';
@@ -83,7 +84,7 @@ function createMeowGame({
   }
 
   function inView(x, y, halfWidth, halfHeight = halfWidth) {
-    return x >= -halfWidth && x <= W + halfWidth && y >= -halfHeight && y <= H + halfHeight;
+    return x >= view.left - halfWidth && x <= view.right + halfWidth && y >= view.top - halfHeight && y <= view.bottom + halfHeight;
   }
 
   function sprite(name, x, y, h, face = 1, flash = false, sx = 1, sy = 1) {
@@ -112,16 +113,17 @@ function createMeowGame({
       groundTiles.set(pal, ground);
     }
     const size = ground.tile.width;
-    const ox = -((camX % size) + size) % size, oy = -((camY % size) + size) % size;
+    const ox = view.left - (((view.left + camX) % size) + size) % size;
+    const oy = view.top - (((view.top + camY) % size) + size) % size;
     if (ground.pattern) {
       ctx.save();
       ctx.translate(ox, oy);
       ctx.fillStyle = ground.pattern;
-      ctx.fillRect(0, 0, W + size, H + size);
+      ctx.fillRect(0, 0, view.right - ox, view.bottom - oy);
       ctx.restore();
     } else {
-      for (let y = oy; y < H; y += size) {
-        for (let x = ox; x < W; x += size) ctx.drawImage(ground.tile, x, y);
+      for (let y = oy; y < view.bottom; y += size) {
+        for (let x = ox; x < view.right; x += size) ctx.drawImage(ground.tile, x, y);
       }
     }
   }
@@ -205,25 +207,39 @@ function createMeowGame({
   const down = new Set(), hit = new Set();
   const pressed = code => hit.has(code);
   let pointerId = null, joy = null, tap = null;
+  let cardPress = null, cardRelease = -1, cardLock = 0;
 
   function pointerStart(id, point) {
-    if (pointerId !== null || !inRect(point, 0, 0, W, H)) return false;
+    const playing = run.scene === 'play' || run.scene === 'pause';
+    const top = playing ? view.safeTop : 0, bottom = playing ? view.safeBottom : H;
+    if (pointerId !== null || !inRect(point, view.left, top, view.right - view.left, bottom - top)) return false;
     pointerId = id;
     startAudio();
+    if (run.saveStatus) { tap = point; return true; }
+    if (redesign && run.scene === 'levelup') {
+      const index = cardLock <= 0 ? cardActionAt(point) : -1;
+      if (index >= 0 && cardRelease < 0) cardPress = { index, point };
+      return true;
+    }
     tap = point;
-    if (run.scene === 'play' && !(point.x > W - 130 && point.y < 120)) {
+    if (run.scene === 'play' && !(point.x > W - 130 && point.y < view.safeTop + 120)) {
       joy = { ax: point.x, ay: point.y, x: point.x, y: point.y };
     }
     return true;
   }
   function pointerMove(id, point) {
+    if (id === pointerId && cardPress &&
+      (cardActionAt(point) !== cardPress.index || Math.hypot(point.x - cardPress.point.x, point.y - cardPress.point.y) > 28)) cardPress = null;
     if (joy && pointerId === id) {
       joy.x = point.x;
       joy.y = point.y;
     }
   }
-  function pointerEnd(id) {
+  function pointerEnd(id, point) {
     if (pointerId === id) {
+      if (point && cardPress && run.scene === 'levelup' && cardActionAt(point) === cardPress.index
+        && Math.hypot(point.x - cardPress.point.x, point.y - cardPress.point.y) <= 28) cardRelease = cardPress.index;
+      cardPress = null;
       pointerId = null;
       joy = null;
     }
@@ -234,6 +250,9 @@ function createMeowGame({
     pointerId = null;
     joy = null;
     tap = null;
+    cardPress = null;
+    cardRelease = -1;
+    if (run.scene === 'levelup') cardLock = 0.22;
   }
   function takeTap() { const t = tap; tap = null; return t; }
   const inRect = (p, x, y, w, h) => p && p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h;
@@ -247,10 +266,10 @@ function createMeowGame({
     const m = Math.hypot(x, y); return m > 1 ? { x: x / m, y: y / m } : { x, y };
   }
 
-  let audio = null, muted = false, audioUnavailable = !createAudioContext;
+  let audio = null, audioUnavailable = !createAudioContext;
   let suspended = false;
   function playEffect(name) {
-    if (soundPlayer && !muted && !suspended) soundPlayer.play(name);
+    if (soundPlayer && !meta.muted && !suspended) soundPlayer.play(name);
   }
   function startAudio() {
     if (audioUnavailable || suspended || soundPlayer) return;
@@ -259,7 +278,7 @@ function createMeowGame({
         const ac = createAudioContext();
         if (!ac) { audioUnavailable = true; return; }
         const out = ac.createGain();
-        out.gain.value = muted ? 0 : tune.volume;
+        out.gain.value = meta.muted ? 0 : tune.volume;
         out.connect(ac.destination);
         audio = { ac, out };
       }
@@ -270,12 +289,14 @@ function createMeowGame({
     }
   }
   function setMuted(value) {
-    muted = value;
-    if (muted) soundPlayer?.stop();
-    if (audio) audio.out.gain.value = muted ? 0 : tune.volume;
+    updateMeta(progress => { progress.muted = Number(value); }, syncVolume);
+  }
+  function syncVolume() {
+    if (meta.muted) soundPlayer?.stop();
+    if (audio) audio.out.gain.value = meta.muted ? 0 : tune.volume;
   }
   function tone(freq, dur, type = 'square', vol = 0.3, delay = 0) {
-    if (!audio || audioUnavailable || muted || suspended) return;
+    if (!audio || audioUnavailable || meta.muted || suspended) return;
     try {
       const ac = audio.ac, start = ac.currentTime + delay;
       const oscillator = ac.createOscillator(), gain = ac.createGain();
@@ -295,19 +316,35 @@ function createMeowGame({
   }
 
   function cardInfo(id) {
-    if (id === 'meteor') return { name: '流星雨（进化）', lv: '进化！', desc: redesign ? '间隔释放六向穿透爆发\n其他轮次保留定向射击' : '星弹随橘猫移动，向四周散开\n更痛，还能穿透', icon: (x, y) => { starShape(x - 10, y - 6, 16, 0.3, '#ffe25a'); starShape(x + 14, y + 10, 11, 0.8, '#fff3a6'); } };
-    if (id === 'claw-burst') return { name: '交叉猫爪（进化）', lv: '进化！', desc: '第二道猫爪改为向身后扫击\n穿过怪群时能顾到身后', icon: (x, y) => clawIcon(x, y, 1.3) };
+    const trialCard = run.state.trial && redesign.trial.cards[id];
+    if (trialCard) {
+      const rank = run.state.trialPowers[id] || 0;
+      const bonus = level => (100 * run.focusBonus(level)).toFixed(1);
+      const lines = trialCard.type === '专精' ? [trialCard.lines[0], `专精加成 ${bonus(rank)}% → ${bonus(rank + 1)}%`] : trialCard.lines;
+      return { name: trialCard.name, lv: trialCard.type, desc: lines.join('\n'), icon: (x, y) => WEAPONS[trialCard.weapon].icon(x, y, 1.3), special: true };
+    }
+    if (id === 'meteor') return { name: '流星雨（进化）', lv: '进化！', desc: redesign ? '附近有怪时释放六向穿透星弹\n平时保留定向射击' : '星弹随橘猫移动，向四周散开\n更痛，还能穿透', icon: (x, y) => { starShape(x - 10, y - 6, 16, 0.3, '#ffe25a'); starShape(x + 14, y + 10, 11, 0.8, '#fff3a6'); } };
+    if (id === 'claw-burst') return { name: '交叉猫爪（进化）', lv: '进化', desc: '第二爪优先扫身后的另一群怪\n穿过怪群时能顾到身后', icon: (x, y) => clawIcon(x, y, 1.3) };
+    if (id === 'chain-burst') return { name: '震荡引爆', lv: '联动', desc: '冲击波扫过毛线球的落点\n立即引爆，伤害照常结算', icon: (x, y) => WEAPONS.yarn.icon(x, y, 1.3) };
+    if (id === 'frost-claw') return { name: '冰霜猫爪', lv: '联动', desc: '爪击让小怪短暂减速\n同一目标减速有间隔', icon: (x, y) => clawIcon(x, y, 1.3) };
+    if (id === 'save-pick') return { name: '留糖待选', lv: '战术', desc: '跳过这次升级奖励\n下次经验升级可以选两张', icon: (x, y) => sprite('exp_purple', x, y, 56) };
+    if (id === 'mastery-damage') {
+      const now = run.state.masteryDamage;
+      const bonus = level => (100 * run.trialDamageBonus(level)).toFixed(1);
+      return { name: '火力加码', lv: '试炼强化', desc: `本局伤害加成 ${bonus(now)}% → ${bonus(now + 1)}%`, icon: (x, y) => WEAPONS.star.icon(x, y, 1.3) };
+    }
+    if (id === 'mastery-rate') return { name: '疾攻加码', lv: '试炼强化', desc: `本局武器冷却走时再加 ${Math.round(redesign.trial.masteryRate * 100)}%`, icon: (x, y) => WEAPONS.wave.icon(x, y, 1.3) };
     if (id === 'restock') return { name: '爱心补给', lv: '+30', desc: '恢复最多 30 点生命', icon: (x, y) => heartShape(x, y, 1.2) };
     if (id === 'gold') return { name: '金币袋', lv: '+10', desc: '本局结算多 10 金币', icon: (x, y) => starShape(x, y, 20, 0, '#ffc93c') };
     const l = (run.state.weapons[id] || 0) + 1, wpn = WEAPONS[id];
-    return { name: wpn.name, lv: l === 1 ? '新！' : `Lv${l - 1} → ${l}`, desc: redesign ? revisedDescription(id, l) : wpn.desc(l), icon: (x, y) => wpn.icon(x, y, 1.3) };
+    return { name: wpn.name, lv: l === 1 ? (redesign ? '新技能' : '新！') : `Lv${l - 1} → ${l}`, desc: redesign ? revisedDescription(id, l) : wpn.desc(l), icon: (x, y) => wpn.icon(x, y, 1.3) };
   }
   function revisedDescription(id, level) {
     const desc = {
-      star: ['远程追击单体', '提高伤害和射速', '增加一颗散射星', '提高伤害和射速\n搭配加速靴可进化', '提高伤害和射速'],
+      star: ['远程追击单体', '提高伤害和射速', '增加散射星，提高射速', '提高伤害和射速\n搭配加速靴可进化', '提高伤害和射速'],
       fish: ['两条鱼干环绕护身\n碰到近怪会击退', '多一条鱼干，外圈扩大', '多一条鱼干，外圈扩大', '多一条鱼干，伤害提高', '环绕伤害提高'],
       wave: ['定期向四周推开小怪', '更快扩出下一圈', '更大、更频繁', '更大、更频繁', '冷却缩短至约 1.3 秒'],
-      claw: ['扫击近处扇形范围\n优先打移动方向的怪', '扫得更远，间隔缩短', '追加第二道扇形扫击', '扫击强化，搭配鱼干可进化', '扫得更远，间隔更短'],
+      claw: ['用扇形爪痕扫击近处怪群', '扫得更远，间隔缩短', '追加第二道扇形扫击', '扫击强化，搭配鱼干可进化', '扫得更远，间隔更短'],
       yarn: ['瞄准怪群，提前标出爆点', '爆炸更大，威力更强', '爆炸更大，威力更强', '附近有两群时分开投掷', '爆炸更大，间隔缩短'],
     };
     if (id === 'boots') return `移速再增加 ${Math.round(bootsBonus * 100)}%\n搭配四级以上星星可进化`;
@@ -315,6 +352,19 @@ function createMeowGame({
   }
 
   const CARD = { x: 50, w: 620, h: 210, y0: 380, gap: 240 };
+  const REROLL = { x: 212, y: 1140, w: 296, h: 72 };
+  const rerollAction = 6;
+  const canPin = id => id !== 'meteor' && id !== 'claw-burst';
+  function cardActionAt(point) {
+    const canReroll = run.canReroll(), cards = run.state.cards;
+    if (canReroll && inRect(point, REROLL.x, REROLL.y, REROLL.w, REROLL.h)) return rerollAction;
+    for (let i = 0; i < cards.length; i++) {
+      const y = CARD.y0 + i * CARD.gap;
+      if (canReroll && canPin(cards[i]) && inRect(point, CARD.x + 26, y + 151, 130, 50)) return i + 3;
+      if (inRect(point, CARD.x, y, CARD.w, CARD.h)) return i;
+    }
+    return -1;
+  }
 
   // ---- Drawing play --------------------------------------------------------------------------
   function camera() {
@@ -325,9 +375,20 @@ function createMeowGame({
     const state = run.state, p = state.player, cam = camera(), sx = x => x - cam.x, sy = y => y - cam.y;
     drawGround(cam.x, cam.y);
     if (state.forecast) drawForecast(state.forecast, sx, sy);
+    if (state.trial && state.trialBossPending > 0 && state.t < state.trialEntryAt) {
+      for (const angle of state.trialEntryAngles) {
+        drawDirection(sx(p.x + Math.cos(angle) * 245), sy(p.y + Math.sin(angle) * 245), angle, '#ff9eaa', '进场');
+      }
+      const angle = state.trialEntryAngle, dx = Math.cos(angle), dy = Math.sin(angle);
+      drawDirection(sx(p.x - dx * 195), sy(p.y - dy * 195), angle + Math.PI, '#83ecbc', '撤离方向');
+    }
+    if (state.trial) {
+      const layers = Math.sqrt(Math.max(1, state.trialAttacks.length / 2));
+      for (const attack of state.trialAttacks) drawTrialAttack(attack, sx, sy, layers);
+    }
     if (redesign && state.boss && !state.boss.dead) {
       const { x, y } = state.boss, bx = sx(x), by = sy(y);
-      if (bx < 0 || bx > W || by < 0 || by > H) {
+      if (!inView(bx, by, 0)) {
         drawDirection(bx, by, Math.atan2(y - p.y, x - p.x), '#ff9eaa', '大魔王');
       }
     }
@@ -336,12 +397,23 @@ function createMeowGame({
       ctx.beginPath(); ctx.arc(x, y, 40, 0, 7); ctx.lineWidth = 4; ctx.strokeStyle = '#e89926'; ctx.stroke();
       sprite('exp_gold', x, y, 52); text('+20', x, y - 55, 23, '#fff2a0');
     }
+    if (state.boostDrop) {
+      const b = state.boostDrop, x = sx(b.x), y = sy(b.y);
+      if (inView(x, y, 45)) {
+        ctx.globalAlpha = Math.min(1, 0.45 + b.life / 3);
+        starShape(x, y, 23, 0, '#73efff');
+        text(`疾攻 ${Math.ceil(b.life)} 秒`, x, y - 42, 23, '#b7fbff');
+        ctx.globalAlpha = 1;
+      }
+    }
     for (const g of run.state.gems) { const G = GEM[g.kind]; sprite(G.img, sx(g.x), sy(g.y) + Math.sin(run.state.t * 5 + g.x) * 2, G.h); }
     const heart = run.state.heart;
     if (heart) heartShape(sx(heart.x), sy(heart.y) + Math.sin(run.state.t * 5) * 3, 1.2);
     for (const r of run.state.rings) { // shockwaves and blasts: pale, so enemies stay readable
-      ctx.beginPath(); ctx.arc(sx(r.x), sy(r.y), r.r, 0, 7);
-      if (r.blast) { ctx.fillStyle = `rgba(255,200,225,${r.fade * 1.6})`; ctx.fill(); }
+      const x = sx(r.x), y = sy(r.y);
+      if (!inView(x, y, r.r + 16)) continue;
+      ctx.beginPath(); ctx.arc(x, y, r.r, 0, 7);
+      if (r.blast) { ctx.fillStyle = redesign ? `rgba(91,229,239,${r.fade * 1.8})` : `rgba(255,200,225,${r.fade * 1.6})`; ctx.fill(); }
       else {
         const opacity = 0.65 * (1 - r.r / r.max) + 0.15;
         ctx.lineWidth = 14; ctx.strokeStyle = meta.waveEffect ? `rgba(33,160,120,${opacity})` : `rgba(255,170,220,${opacity})`; ctx.stroke();
@@ -354,12 +426,24 @@ function createMeowGame({
       const k = KINDS[e.kind], squash = 1 + Math.sin(e.wob) * 0.06;
       if (e.kind === 'boss' && e.ai.mode === 'wind') { // the charge is telegraphed with a lane
         ctx.save(); ctx.translate(sx(e.x), sy(e.y)); ctx.rotate(Math.atan2(e.ai.dy, e.ai.dx));
-        ctx.fillStyle = `rgba(255,60,90,${0.18 + 0.25 * Math.sin(run.state.t * 30) ** 2})`; ctx.fillRect(0, -e.r, 560, e.r * 2); ctx.restore();
+        const opacity = 0.18 + 0.25 * Math.sin(run.state.t * 30) ** 2;
+        const layers = state.trial ? Math.max(1, state.trialBossGroup.length / 4) : 1;
+        const color = state.trial && e.hp <= e.maxHp * 0.5 ? '255,100,45' : '255,60,90';
+        ctx.fillStyle = `rgba(${color},${opacity / Math.sqrt(layers)})`; ctx.fillRect(0, -e.r, run.bossWarningLength(), e.r * 2); ctx.restore();
       }
+      if (!inView(sx(e.x), sy(e.y), e.h)) continue;
       if (redesign && e.kind === 'boss' && e.ai.mode === 'rest') text('可反击', sx(e.x), sy(e.y) - 135, 28, '#fff6af');
       ctx.fillStyle = 'rgba(40,80,50,0.22)'; ctx.beginPath(); ctx.ellipse(sx(e.x), sy(e.y) + e.h * 0.42, e.r * 0.9, e.r * 0.3, 0, 0, 7); ctx.fill();
       if (e.elite) { ctx.beginPath(); ctx.arc(sx(e.x), sy(e.y), e.r + 10, 0, 7); ctx.lineWidth = 5; ctx.strokeStyle = `rgba(255,210,60,${0.5 + 0.4 * Math.sin(run.state.t * 8)})`; ctx.stroke(); }
+      if (state.t < e.frostUntil) { ctx.beginPath(); ctx.ellipse(sx(e.x), sy(e.y) + e.h * 0.37, e.r, e.r * 0.38, 0, 0, 7); ctx.lineWidth = 4; ctx.strokeStyle = '#86ecff'; ctx.stroke(); }
+      if (state.t < e.ai?.entryUntil) ctx.globalAlpha = 0.63;
       sprite(k.img, sx(e.x), sy(e.y), e.h, e.face, e.flash > 0, 1 / squash, squash);
+      ctx.globalAlpha = 1;
+      if (e.ai?.role === 'ranged' || e.ai?.role === 'melee') {
+        const ranged = e.ai.role === 'ranged', x = sx(e.x), y = sy(e.y) + 65;
+        roundRect(x - 31, y - 14, 62, 28, 8, ranged ? '#665197' : '#a34f3b', '#f9ede0', 2);
+        text(ranged ? '远程' : '近战', x, y, 19, '#fff', 'center', null);
+      }
     }
     for (const s of run.state.slashes) { // claw marks: three pale-blue streaks
       ctx.save(); ctx.translate(sx(s.x), sy(s.y)); ctx.rotate(s.a); ctx.globalAlpha = Math.min(1, s.life / 0.12); ctx.lineCap = 'round';
@@ -375,13 +459,18 @@ function createMeowGame({
     }
     if (state.clawWind) {
       const a = state.clawWind.angle;
-      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 114, a - 0.59, a + 0.59);
+      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), state.clawWind.len, a - 0.59, a + 0.59);
       ctx.lineWidth = 5; ctx.strokeStyle = '#d9f7ff'; ctx.stroke();
     }
     for (const b of run.state.bombs) {
-      if (redesign) { ctx.beginPath(); ctx.arc(sx(b.tx), sy(b.ty), b.r, 0, 7); ctx.lineWidth = 4; ctx.strokeStyle = '#b86ca0'; ctx.stroke(); }
+      const tx = sx(b.tx), ty = sy(b.ty);
+      if (redesign && inView(tx, ty, b.r + 10)) {
+        ctx.save(); ctx.beginPath(); ctx.arc(tx, ty, b.r, 0, 7);
+        ctx.setLineDash?.([11, 8]); ctx.lineWidth = 5; ctx.strokeStyle = '#167889'; ctx.stroke(); ctx.restore();
+        yarnShape(tx, ty, 11, 0);
+      }
       const k = b.t / b.dur, x = b.x0 + (b.tx - b.x0) * k, y = b.y0 + (b.ty - b.y0) * k - Math.sin(k * Math.PI) * 140;
-      yarnShape(sx(x), sy(y), 16, b.t * 8);
+      if (inView(sx(x), sy(y), 30)) yarnShape(sx(x), sy(y), 16, b.t * 8);
     }
     for (const s of state.shots) {
       const x = sx(s.x), y = sy(s.y);
@@ -392,9 +481,12 @@ function createMeowGame({
     }
     // The cat.
     const blink = p.iframe > 0 && Math.floor(run.state.t * 20) % 2 === 0;
-    ctx.fillStyle = 'rgba(40,80,50,0.25)'; ctx.beginPath(); ctx.ellipse(sx(p.x), sy(p.y) + 34, 26, 9, 0, 0, 7); ctx.fill();
-    if (!blink) { const bob = p.moving > 0.1 ? Math.abs(Math.sin(state.t * 14)) * 5 : Math.sin(state.t * 3) * 1.5; drawCat(sx(p.x), sy(p.y) - bob, 84, p.face); }
-    for (const fish of fishPositions()) fishShape(sx(fish.x), sy(fish.y), redesign ? 1.35 : 1.15, fish.angle + Math.PI / 2);
+    ctx.fillStyle = 'rgba(40,80,50,0.25)'; ctx.beginPath(); ctx.ellipse(sx(p.x), sy(p.y) + 34 * p.size, 26 * p.size, 9 * p.size, 0, 0, 7); ctx.fill();
+    if (!blink) { const bob = p.moving > 0.1 ? Math.abs(Math.sin(state.t * 14)) * 5 : Math.sin(state.t * 3) * 1.5; drawCat(sx(p.x), sy(p.y) - bob, 84 * p.size, p.face); }
+    if (state.trialPowers?.shield && state.t >= state.shieldAt) {
+      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 43 * p.size, 0, Math.PI * 2); ctx.lineWidth = 3; ctx.strokeStyle = '#91f0f0'; ctx.stroke();
+    }
+    for (const fish of fishPositions()) fishShape(sx(fish.x), sy(fish.y), (redesign ? 1.35 : 1.15) * Math.sqrt(p.size), fish.angle + Math.PI / 2);
     if (redesign && state.weapons.wave && state.timers.wave <= redesign.weapons.wave.warning) {
       ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 49, 0, 7); ctx.lineWidth = 4; ctx.strokeStyle = '#9a65bf'; ctx.stroke();
     }
@@ -411,11 +503,60 @@ function createMeowGame({
       ctx.fillStyle = q.c; ctx.beginPath(); roundedPath(-q.s / 2, -q.s / 4, q.s, q.s / 2, q.s / 4); ctx.fill();
       ctx.restore();
     }
+    if (state.t < state.skyfallFlashUntil) {
+      ctx.save(); ctx.globalAlpha = (state.skyfallFlashUntil - state.t) * 1.4;
+      for (let i = 0; i < 9; i++) starShape(45 + i * 79, 150 + (i * 163) % 940, 20, i, '#fff2a7');
+      ctx.restore();
+    }
     drawHud();
     if (joy && run.scene === 'play') {
       const radius = joystickRadius();
       drawJoystick(ctx, joy, radius, joystickInput(joy, radius, tune.joystick_deadzone, tune.joystick_curve));
     }
+  }
+  function drawTrialAttack(atk, sx, sy, layers) {
+    const spec = redesign.trial.bossAttacks[atk.kind], life = run.state.t - atk.fireAt;
+    const warning = life < 0, x = sx(atk.x), y = sy(atk.y);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.56, 1 / layers);
+    ctx.strokeStyle = '#b63659'; ctx.lineWidth = 4;
+    ctx.fillStyle = warning ? 'rgba(240,71,107,0.23)' : 'rgba(185,39,90,0.50)';
+    if (atk.kind === 'cake' || atk.kind === 'slam') {
+      if (atk.kind === 'cake') {
+        ctx.strokeStyle = '#a52836'; ctx.lineWidth = 7;
+        ctx.fillStyle = warning ? 'rgba(227,44,59,0.32)' : 'rgba(197,27,38,0.57)';
+      }
+      ctx.beginPath(); ctx.arc(x, y, spec.radius, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      if (atk.kind === 'cake' && warning) {
+        text('!', x, y - 15, 42, '#fff1e7', 'center', '#8e2331');
+        const t = Math.max(0, 1 + life / spec.warn);
+        const px = sx(atk.boss.x) * (1 - t) + x * t;
+        const py = sy(atk.boss.y) * (1 - t) + y * t - Math.sin(t * Math.PI) * 155;
+        sprite('boss_cake', px, py, 62, 1);
+      }
+    } else if (atk.kind === 'fan') {
+      for (let lane = -1; lane <= 1; lane++) {
+        const angle = atk.angle + lane * spec.spread;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+        if (warning) ctx.fillRect(0, -spec.radius, spec.speed * spec.duration, spec.radius * 2);
+        else {
+          ctx.fillStyle = '#fff3c3'; ctx.beginPath();
+          ctx.arc(life * spec.speed, 0, spec.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      }
+    } else if (atk.kind === 'ring') {
+      const angle = atk.angle + Math.PI / 2;
+      const radius = warning ? spec.start : spec.start + (spec.radius - spec.start) * life / spec.duration;
+      ctx.strokeStyle = warning ? 'rgba(217,67,106,0.58)' : '#ed4f75';
+      ctx.lineWidth = spec.thickness;
+      ctx.beginPath(); ctx.arc(x, y, radius, angle + spec.gap, angle + 2 * Math.PI - spec.gap); ctx.stroke();
+      if (warning) drawDirection(x + Math.cos(angle) * 175, y + Math.sin(angle) * 175, angle, '#83ecbc', '缺口');
+    } else {
+      ctx.translate(x, y); ctx.rotate(atk.angle);
+      roundRect(115, -spec.halfWidth, spec.length, spec.halfWidth * 2, 18, ctx.fillStyle, '#b63659', 4);
+    }
+    ctx.restore();
   }
   function drawForecast(forecast, sx, sy) {
     const safe = forecast.next.mode === 'gap';
@@ -424,8 +565,8 @@ function createMeowGame({
     drawDirection(x, y, angle, safe ? '#68ddac' : '#ffcb71', label);
   }
   function drawDirection(x, y, angle, color, label) {
-    x = Math.min(W - 70, Math.max(70, x));
-    y = Math.min(H - 95, Math.max(145, y));
+    x = Math.min(view.right - 70, Math.max(view.left + 70, x));
+    y = Math.min(view.safeBottom - 95, Math.max(view.safeTop + 145, y));
     ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
     ctx.beginPath(); ctx.moveTo(35, 0); ctx.lineTo(2, -21); ctx.lineTo(3, -10); ctx.lineTo(-25, -10);
     ctx.lineTo(-25, 10); ctx.lineTo(3, 10); ctx.lineTo(2, 21); ctx.closePath();
@@ -457,34 +598,53 @@ function createMeowGame({
   const mmss = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const meteorWait = () => Math.max(0, run.state.meteorAt - run.state.t);
   function drawHud() {
-    const p = run.state.player;
+    const s = run.state, p = s.player;
+    ctx.save(); ctx.translate(0, view.safeTop);
     roundRect(0, 0, W, 18, 0, 'rgba(30,40,60,0.6)');
     roundRect(0, 0, W * Math.min(1, p.xp / p.need), 18, 0, '#5ab8ff');
     text(`Lv ${p.lvl}`, 22, 52, 34, '#fff', 'left');
-    if (!run.state.bossSpawned) { text('距离大魔王', W / 2, 46, 22, '#fff'); text(mmss(Math.max(0, bossArrival() - run.state.t)), W / 2, 80, 42, '#fff'); }
-    else if (run.state.boss) {
-      const time = Math.max(0, Math.ceil(run.state.bossEndsAt - run.state.t));
-      text(`限时 ${mmss(time)}`, W / 2, 49, 32, time <= 10 ? '#ffd1e3' : '#fff6c2');
+    if (s.trial && !s.bossSpawned) {
+      text(`生存 ${mmss(s.t)}`, W / 2, 51, 34, '#fff6c2');
+      text(`第 ${s.trialRounds + 1} 轮 · ${run.trialGroupSize()} 王 · ${mmss(Math.max(0, Math.ceil(bossArrival() - s.t)))}`, W / 2, 94, 23, '#fff');
+    }
+    else if (!s.bossSpawned) { text('距离大魔王', W / 2, 46, 22, '#fff'); text(mmss(Math.max(0, bossArrival() - s.t)), W / 2, 80, 42, '#fff'); }
+    else if (s.boss || s.trial) {
+      const time = Math.max(0, Math.ceil(s.bossEndsAt - s.t));
+      const alive = s.trial ? s.trialBossGroup.filter(boss => !boss.dead).length + s.trialBossPending : 1;
+      const hpRatio = s.trial ? s.trialBossGroup.reduce((sum, boss) => sum + Math.max(0, boss.hp) / boss.maxHp, s.trialBossPending) / run.trialGroupSize() : s.boss.hp / s.boss.maxHp;
+      text(s.trial ? `第 ${s.trialRounds + 1} 轮 · 剩 ${alive} 王` : `限时 ${mmss(time)}`, W / 2, 49, 32, !s.trial && time <= 10 ? '#ffd1e3' : '#fff6c2');
       roundRect(110, 74, W - 220, 22, 11, '#5a2a2a', '#3a2418', 3);
-      roundRect(110, 74, (W - 220) * Math.max(0, run.state.boss.hp) / run.state.boss.maxHp, 22, 11, '#ff4d6d');
+      roundRect(110, 74, (W - 220) * Math.max(0, hpRatio), 22, 11, '#ff4d6d');
     }
     text(`击杀 ${run.state.kills}`, 22, 96, 26, '#fff', 'left');
+    if (s.t < s.boostUntil) text(`疾攻 ${Math.ceil(s.boostUntil - s.t)} 秒`, W / 2, 139, 26, '#b7fbff');
+    if (run.scene === 'play' && s.trialAttacks?.length) {
+      const threats = [...new Set(s.trialAttacks.filter(attack => s.t < attack.fireAt).map(attack => redesign.trial.bossAttacks[attack.kind].name))];
+      if (threats.length) text(threats.slice(0, 2).join(' · '), W / 2, 170, 29, '#ffd0d5');
+    }
     // Pause and mute buttons (top right), drawn.
     roundRect(W - 120, 30, 46, 46, 12, 'rgba(255,255,255,0.8)', '#3a2418', 3);
     ctx.fillStyle = '#3a2418'; ctx.fillRect(W - 106, 42, 6, 22); ctx.fillRect(W - 94, 42, 6, 22);
     roundRect(W - 64, 30, 46, 46, 12, 'rgba(255,255,255,0.8)', '#3a2418', 3);
     ctx.fillStyle = '#3a2418'; ctx.beginPath(); ctx.moveTo(W - 54, 47); ctx.lineTo(W - 46, 47); ctx.lineTo(W - 38, 39); ctx.lineTo(W - 38, 67); ctx.lineTo(W - 46, 59); ctx.lineTo(W - 54, 59); ctx.closePath(); ctx.fill();
-    if (muted) { ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(W - 56, 38); ctx.lineTo(W - 26, 68); ctx.stroke(); }
+    if (meta.muted) { ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(W - 56, 38); ctx.lineTo(W - 26, 68); ctx.stroke(); }
+    if (run.scene !== 'levelup' && s.banner.t > 0) {
+      ctx.globalAlpha = Math.min(1, s.banner.t); text(s.banner.text, W / 2, 210, redesign ? 30 : 38, '#fff6c2');
+    }
+    ctx.restore();
     // Owned weapons, a row of small icons with their level.
+    ctx.save(); ctx.translate(0, view.safeBottom - H);
     let ix = 30;
     for (const id of WEAPON_IDS) {
       const level = run.state.weapons[id];
       if (!level) continue;
       const meteor = id === 'star' && run.state.evolved;
       const evolved = meteor || (id === 'claw' && run.state.clawEvolved);
+      const maxed = s.trial && level === 5;
       roundRect(ix - 22, H - 78, 44, 44, 10, 'rgba(255,255,255,0.75)', '#3a2418', 3);
       WEAPONS[id].icon(ix, H - 56, 0.75);
-      text(evolved ? '进' : `${level}`, ix + 16, H - 38, 18, '#fff');
+      if (redesign) roundRect(ix + 1, H - 51, 32, 29, 8, evolved ? '#744087' : '#3d584d', maxed ? '#ffd662' : '#fff7df', 2);
+      text(s.trial ? `${level}` : evolved ? '进' : `${level}`, ix + 16, H - 38, redesign ? 23 : 18, maxed ? '#ffd662' : '#fff');
       if (redesign && meteor) {
         const left = meteorWait(), fill = 1 - Math.min(1, left / redesign.weapons.star.meteorCooldown);
         roundRect(ix - 21, H - 25, 42, 7, 3, '#47354e');
@@ -492,19 +652,23 @@ function createMeowGame({
       }
       ix += 54;
     }
-    if (run.state.banner.t > 0) { ctx.globalAlpha = Math.min(1, run.state.banner.t); text(run.state.banner.text, W / 2, 210, redesign ? 30 : 38, '#fff6c2'); ctx.globalAlpha = 1; }
+    ctx.restore();
   }
   function hudButtons(t) {
-    if (inRect(t, W - 124, 26, 54, 54)) { run.scene = run.scene === 'pause' ? 'play' : 'pause'; return true; }
-    if (inRect(t, W - 68, 26, 54, 54)) { setMuted(!muted); playEffect('start'); return true; }
+    if (inRect(t, W - 124, view.safeTop + 26, 54, 54)) { run.scene = run.scene === 'pause' ? 'play' : 'pause'; return true; }
+    if (inRect(t, W - 68, view.safeTop + 26, 54, 54)) { setMuted(!meta.muted); return true; }
     return false;
   }
 
   // ---- Shared screens --------------------------------------------------------------------------
-  function dim(a = 0.55) { ctx.fillStyle = `rgba(20,30,25,${a})`; ctx.fillRect(0, 0, W, H); }
+  function dim(a = 0.55) { ctx.fillStyle = `rgba(20,30,25,${a})`; ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top); }
   function button(x, y, w, h, label, fill = '#ffcf4a', size = 36) { roundRect(x, y + 6, w, h, 22, '#b07a16'); roundRect(x, y, w, h, 22, fill, '#3a2418', 4); text(label, x + w / 2, y + h / 2, size, '#fff'); }
   const TITLE_SETTINGS = { x: W - 152, y: 70, w: 112, h: 56 };
   const TITLE_GUIDE = { x: 40, y: 144, w: 112, h: 56 };
+  const TRIAL_ENTRY = { x: 448, y: 1090, w: 208, h: 104 };
+  const TRIAL_START = { x: 150, y: 768, w: 420, h: 95 };
+  const TRIAL_BACK = { x: 220, y: 903, w: 280, h: 72 };
+  const TRIAL_SETTLE = { x: 220, y: 1000, w: 280, h: 76 };
   const TITLE_SHOP = { x: 169, y: 144, w: 218, h: 56 };
   const WARDROBE = { x: W - 152, y: 144, w: 112, h: 56 };
   const OUTFIT_TAB_Y = 516;
@@ -529,7 +693,7 @@ function createMeowGame({
   const SKILL_TIPS = {
     star: '自动朝敌人发射星弹，拉开距离持续打。',
     fish: '鱼干绕着猫转，擦过近身怪时击退。',
-    claw: '优先扫前方近怪，靠近怪群边缘开路。',
+    claw: '优先扫密集的近身怪，适合在怪群边缘开路。',
     yarn: '炸弹瞄向密集怪群，先标出落点再爆炸。',
     wave: '定期从脚下震开小怪，被夹击时好用。',
     boots: '让猫走位更快，为星弹进化提供条件。',
@@ -554,22 +718,24 @@ function createMeowGame({
   function drawComboGuide() {
     const weapons = run.state.weapons, rules = redesign.weapons;
     const remaining = meteorWait();
-    const meteorStatus = remaining > 0 ? `本局已进化 · ${remaining.toFixed(1)} 秒后就绪` : '流星雨已就绪，有目标时自动释放';
+    const meteorStatus = remaining > 0 ? `本局已进化 · ${remaining.toFixed(1)} 秒后就绪` : '流星雨已就绪，附近有怪时自动释放';
     const combos = [
-      { name: '流星雨', need: `星星弹幕 Lv ${rules.star.evolutionLevel} ＋ 加速靴`, tip: `约每 ${rules.star.meteorCooldown} 秒就绪，有目标时喷出六向星弹。`,
+      { name: '流星雨', need: `星星弹幕 Lv ${rules.star.evolutionLevel} ＋ 加速靴`, tip: `约每 ${rules.star.meteorCooldown} 秒就绪，附近有怪时释放。`,
         status: run.state.evolved ? meteorStatus : weapons.star >= rules.star.evolutionLevel && weapons.boots ? '条件已达成，留意下次选卡' : `本局星弹 Lv ${weapons.star} · ${weapons.boots ? '已有加速靴' : '缺加速靴'}` },
-      { name: '交叉猫爪', need: `穿透猫爪 Lv ${rules.claw.evolutionLevel} ＋ 环绕鱼干`, tip: '先向前扫开，再向后追加一道猫爪。',
+      { name: '交叉猫爪', need: `穿透猫爪 Lv ${rules.claw.evolutionLevel} ＋ 环绕鱼干`, tip: '第一爪扫密集怪群，第二爪优先照顾身后。',
         status: run.state.clawEvolved ? '本局已进化' : weapons.claw >= rules.claw.evolutionLevel && weapons.fish ? '条件已达成，留意下次选卡' : `本局猫爪 Lv ${weapons.claw || 0} · ${weapons.fish ? '已有鱼干' : '缺环绕鱼干'}` },
-      { name: '范围清群', need: '毛线球炸弹 ＋ 冲击波', tip: '炸弹清聚集的怪，冲击波推开贴身怪。', status: '拿到两把武器即可配合使用' },
+      { name: '震荡引爆', need: '毛线球炸弹 ＋ 冲击波', tip: '选到联动后，冲击波可提前引爆毛线球。', status: run.state.chainBurst && guideFrom === 'pause' ? '本局联动已激活' : '装备两项后，留意升级卡' },
+      { name: '冰霜猫爪', need: '穿透猫爪 ＋ 冲击波', tip: '爪击可让小怪短暂减速。',
+        status: meta.completed < redesign.cards.frostUnlock ? `通关第 ${redesign.cards.frostUnlock} 关解锁联动卡` : run.state.frostClaw && guideFrom === 'pause' ? '本局联动已激活' : '装备两项后，留意升级卡' },
     ];
     text('前两套达到条件后，在升级时选进化卡。', W / 2, 336, 24, '#624439', 'center', null);
     combos.forEach(({ name, need, tip, status }, index) => {
-      const y = 378 + index * 200;
-      roundRect(64, y, 592, 179, 19, '#fffdfa', '#ceb8a0', 2);
-      text(name, 88, y + 32, 32, '#56382d', 'left', null);
-      text(need, 88, y + 77, 27, '#396d5d', 'left', null);
-      text(tip, 88, y + 118, 23, '#6b4a3a', 'left', null);
-      if (guideFrom === 'pause' || index === 2) text(status, 88, y + 150, 20, '#487565', 'left', null);
+      const y = 365 + index * 166;
+      roundRect(64, y, 592, 152, 19, '#fffdfa', '#ceb8a0', 2);
+      text(name, 88, y + 27, 28, '#56382d', 'left', null);
+      text(need, 88, y + 63, 25, '#396d5d', 'left', null);
+      text(tip, 88, y + 99, 22, '#6b4a3a', 'left', null);
+      if (guideFrom === 'pause' || index >= 2) text(status, 88, y + 126, 19, '#487565', 'left', null);
     });
   }
 
@@ -592,15 +758,15 @@ function createMeowGame({
   function setSensitivity(level) {
     const selected = Math.min(5, Math.max(1, level));
     if (selected === meta.sensitivity) return;
-    meta.sensitivity = selected;
-    saveMeta();
+    updateMeta(progress => { progress.sensitivity = selected; });
   }
   function drawEnd() {
     drawPlay(); dim(0.62); const s = run.state;
-    text(`第 ${s.chapter + 1} 关 · ${chapterAt(s.chapter).name}`, W / 2, 140, 28, '#e6fff0');
-    text(s.won && !run.hasNextChapter ? '五关全部通关！' : s.gained, W / 2, 200, 50, s.won ? '#fff27a' : '#ffd1e3');
+    text(s.trial ? `过 ${s.trialRounds} 轮 · 击败 ${s.trialBosses} 只大魔王` : `第 ${s.chapter + 1} 关 · ${chapterAt(s.chapter).name}`, W / 2, 140, 28, '#e6fff0');
+    text(s.won && !s.trial && !run.hasNextChapter ? '五关全部通关！' : s.gained, W / 2, 200, 50, s.won ? '#fff27a' : '#ffd1e3');
     text(`坚持 ${mmss(s.t)} · 击杀 ${s.kills} · Lv ${s.player.lvl}`, W / 2, 280, 30, '#fff');
-    text(`获得金币 +${s.goldEarned}`, W / 2, 340, 36, '#ffd84a'); text(`金币 ${meta.gold}`, W / 2, 396, 28, '#fff');
+    text(`${s.trial ? '本局共获' : '获得金币'} ${s.trial ? '' : '+'}${s.goldEarned}${s.trial ? ' 金币' : ''}`, W / 2, 340, 36, '#ffd84a');
+    text(`金币余额 ${meta.gold}`, W / 2, 396, 28, '#fff');
     if (redesign) {
       const mostUsed = Object.keys(s.damage).sort((a, b) => s.damage[b] - s.damage[a])[0];
       if (mostUsed) text(`本局主力 · ${WEAPONS[mostUsed].name}`, W / 2, 435, 24, '#fff6af');
@@ -617,7 +783,7 @@ function createMeowGame({
     ctx.globalAlpha = endReady() ? 1 : 0.45; // a second's guard: the tap that killed the boss never skips this screen
     const hasNext = s.won && run.hasNextChapter;
     if (hasNext) { button(60, 940, 280, 110, '重玩本关', '#8fc7ff', 36); button(380, 940, 280, 110, '下一关 →', '#ff7aa8', 40); }
-    else button(160, 940, 400, 110, s.won ? '重玩本关' : '再来一局！', '#ff7aa8', 44);
+    else button(160, 940, 400, 110, s.trial ? '再挑战试炼' : s.won ? '重玩本关' : '再来一局！', '#ff7aa8', 44);
     if (campaignOnly) button(235, 1080, 250, 76, '返回选关', '#81917f', 32);
     ctx.globalAlpha = 1;
     const hint = touchOnly ? '点卡片购买永久强化' : hasNext ? '点卡片购买 / 数字键 1-3 · Enter 下一关 · R 重玩' : '点卡片购买 / 数字键 1-3 · Enter 再来一局';
@@ -632,8 +798,9 @@ function createMeowGame({
     const hasNext = run.state.won && run.hasNextChapter;
     const next = hasNext && (pressed('Enter') || pressed('Space') || inRect(t, 380, 940, 280, 110));
     const again = hasNext ? pressed('KeyR') || inRect(t, 60, 940, 280, 110) : pressed('Enter') || pressed('KeyR') || pressed('Space') || inRect(t, 160, 940, 400, 110);
-    if (next) { meta.cur = run.state.chapter + 1; saveMeta(); }
-    if (next || again) { reset(); run.scene = 'play'; }
+    const restart = () => { reset(run.state.trial ? 'trial' : 'chapter'); run.scene = 'play'; };
+    if (next) updateMeta(progress => { progress.cur = run.state.chapter + 1; }, restart);
+    else if (again) restart();
   }
 
   const scenes = {
@@ -650,7 +817,11 @@ function createMeowGame({
     },
     title: {
       update() {
-        const t = takeTap(), pick = d => { meta.cur = Math.max(0, Math.min(meta.unlocked, meta.cur + d)); saveMeta(); };
+        const t = takeTap(), pick = d => updateMeta(progress => {
+          const next = Math.max(0, Math.min(progress.unlocked, progress.cur + d));
+          if (next === progress.cur) return false;
+          progress.cur = next;
+        });
         const settings = TITLE_SETTINGS;
         if (inRect(t, settings.x, settings.y, settings.w, settings.h)) { openSettings('title'); return; }
         if (redesign && inRect(t, TITLE_GUIDE.x, TITLE_GUIDE.y, TITLE_GUIDE.w, TITLE_GUIDE.h)) { openGuide('title'); return; }
@@ -658,9 +829,10 @@ function createMeowGame({
         if (redesign && inRect(t, WARDROBE.x, WARDROBE.y, WARDROBE.w, WARDROBE.h)) { run.scene = 'wardrobe'; return; }
         const entry = SIDEBAR_BUTTON;
         if (showSidebar() && inRect(t, entry.x, entry.y, entry.w, entry.h)) { run.scene = 'sidebar'; return; }
+        if (redesign && (pressed('KeyT') || inRect(t, TRIAL_ENTRY.x, TRIAL_ENTRY.y, TRIAL_ENTRY.w, TRIAL_ENTRY.h))) { run.scene = 'trial'; return; }
         if (pressed('ArrowLeft') || inRect(t, 60, 1000, 110, 70)) return pick(-1);
         if (pressed('ArrowRight') || inRect(t, 550, 1000, 110, 70)) return pick(1);
-        if ((pendingAssets === 0 || !showAssetStatus) && (pressed('Enter') || pressed('Space') || inRect(t, 170, 1090, 380, 104))) {
+        if ((pendingAssets === 0 || !showAssetStatus) && (pressed('Enter') || pressed('Space') || inRect(t, redesign ? 64 : 170, 1090, redesign ? 360 : 380, 104))) {
           reset(); run.scene = 'play'; playEffect('start');
         }
       },
@@ -687,7 +859,8 @@ function createMeowGame({
         text('‹', 115, 1032, 64, can(-1) ? '#fff' : 'rgba(255,255,255,0.25)', 'center', can(-1) ? '#3a2418' : null);
         text('›', 605, 1032, 64, can(1) ? '#fff' : 'rgba(255,255,255,0.25)', 'center', can(1) ? '#3a2418' : null);
         const loading = showAssetStatus && pendingAssets > 0;
-        button(170, 1090, 380, 104, loading ? '素材加载中' : '点击开始', loading ? '#a58b79' : '#ff7aa8', 42);
+        button(redesign ? 64 : 170, 1090, redesign ? 360 : 380, 104, loading ? '素材加载中' : '点击开始', loading ? '#a58b79' : '#ff7aa8', 42);
+        if (redesign) button(TRIAL_ENTRY.x, TRIAL_ENTRY.y, TRIAL_ENTRY.w, TRIAL_ENTRY.h, run.trialUnlocked() ? '糖潮试炼' : '试炼 · 未解锁', run.trialUnlocked() ? '#527e96' : '#77867b', 26);
         const progress = campaignOnly ? `${meta.unlocked + 1} / ${CHAPTERS.length}` : `${meta.unlocked + 1}`;
         const footer = redesign ? `已解锁 ${progress} 关` : `金币 ${meta.gold} · 已解锁 ${progress} 关`;
         text(footer, W / 2, 1240, 24, '#e6fff0');
@@ -696,6 +869,28 @@ function createMeowGame({
           const detail = failedAssets ? ' · 加载失败 ' + failedAssets : '';
           text('素材 ' + loaded + '/' + SPRITE_NAMES.length + detail, W / 2, 975, 24, failedAssets ? '#ffd1e3' : '#e6fff0');
         }
+      },
+    },
+    trial: {
+      update() {
+        const t = takeTap();
+        if (pressed('Escape') || inRect(t, TRIAL_BACK.x, TRIAL_BACK.y, TRIAL_BACK.w, TRIAL_BACK.h)) { run.scene = 'title'; return; }
+        if (run.trialUnlocked() && (pendingAssets === 0 || !showAssetStatus)
+          && (pressed('Enter') || inRect(t, TRIAL_START.x, TRIAL_START.y, TRIAL_START.w, TRIAL_START.h))) {
+          reset('trial'); run.scene = 'play'; playEffect('start');
+        }
+      },
+      draw() {
+        scenes.title.draw(); dim(0.67);
+        roundRect(56, 285, 608, 730, 30, '#fff7e7', '#56382d');
+        text('糖潮试炼', W / 2, 372, 56, '#56382d', 'center', null);
+        text('怪物持续出现，击杀和拾取都能升级', W / 2, 471, 27, '#56382d', 'center', null);
+        text('每轮大魔王数量翻倍，继续刷新纪录', W / 2, 518, 26, '#6b4a3a', 'center', null);
+        if (meta.trialSurvival) text(`最长生存 ${mmss(meta.trialSurvival)}`, W / 2, 627, 28, '#396d5d', 'center', null);
+        if (meta.trialSurvival) text(`最远 ${meta.trialRoundRecord || '—'} 轮 · 最多击败 ${meta.trialBossRecord} 王`, W / 2, 680, 26, '#396d5d', 'center', null);
+        const unlocked = run.trialUnlocked(), loading = pendingAssets > 0 && showAssetStatus;
+        button(TRIAL_START.x, TRIAL_START.y, TRIAL_START.w, TRIAL_START.h, unlocked ? (loading ? '素材加载中' : '开始试炼') : '通关第五关后解锁', unlocked && !loading ? '#527e96' : '#77867b', 36);
+        button(TRIAL_BACK.x, TRIAL_BACK.y, TRIAL_BACK.w, TRIAL_BACK.h, '返回选关', '#81917f', 30);
       },
     },
     wardrobe: {
@@ -708,9 +903,11 @@ function createMeowGame({
         choices.forEach(({ key, chapter }, index) => {
           const { x, y, w, h, gap } = OUTFIT_ROW;
           if (chapter > meta.completed || !inRect(tap, x, y + index * gap, w, h)) return;
-          if (key) meta[key] = meta[key] ? 0 : 1;
-          else meta.skin = index;
-          saveMeta();
+          updateMeta(progress => {
+            if (chapter > progress.completed) return false;
+            if (key) progress[key] = progress[key] ? 0 : 1;
+            else progress.skin = index;
+          });
         });
       },
       draw() {
@@ -752,12 +949,11 @@ function createMeowGame({
         if (inRect(t, 220, 770, 280, 72)) { run.scene = 'title'; return; }
         if (!inRect(t, 160, 630, 400, 92)) return;
         if (sidebar.eligible) {
-          if (!meta.sidebarRewardClaimed) {
-            meta.gold += SIDEBAR_REWARD;
-            meta.sidebarRewardClaimed = 1;
-            saveMeta();
-          }
-          run.scene = 'title';
+          updateMeta(progress => {
+            if (progress.sidebarRewardClaimed) return false;
+            progress.gold += SIDEBAR_REWARD;
+            progress.sidebarRewardClaimed = 1;
+          }, () => { run.scene = 'title'; });
         } else {
           sidebar.open();
         }
@@ -782,33 +978,56 @@ function createMeowGame({
       draw() { drawPlay(); },
     },
     levelup: {
-      update() {
+      update(dt) {
         const t = takeTap();
         const count = run.state.cards.length;
+        cardLock -= dt;
+        if (redesign && cardRelease >= 0) {
+          const index = cardRelease;
+          cardRelease = -1;
+          if (index === rerollAction) return run.rerollCards();
+          if (index >= 3) return run.toggleCardPin(index - 3);
+          return pickCard(index);
+        }
+        if (redesign && cardLock <= 0 && pressed('KeyR')) return run.rerollCards();
+        if (redesign && cardLock <= 0 && pressed('KeyF') && run.canReroll()) return run.toggleCardPin(run.state.sel);
         if (pressed('ArrowLeft') || pressed('ArrowUp') || pressed('KeyA') || pressed('KeyW')) run.state.sel = (run.state.sel + count - 1) % count;
         if (pressed('ArrowRight') || pressed('ArrowDown') || pressed('KeyD') || pressed('KeyS')) run.state.sel = (run.state.sel + 1) % count;
-        for (let i = 0; i < count; i++) if (pressed(`Digit${i + 1}`) || inRect(t, CARD.x, CARD.y0 + i * CARD.gap, CARD.w, CARD.h)) return pickCard(i);
+        for (let i = 0; i < count; i++) if (pressed(`Digit${i + 1}`) || (!redesign && inRect(t, CARD.x, CARD.y0 + i * CARD.gap, CARD.w, CARD.h))) return pickCard(i);
         if (pressed('Enter') || pressed('Space')) pickCard(run.state.sel);
       },
       draw() {
         drawPlay(); dim(0.5);
-        text(`升级！ Lv ${run.state.player.lvl - run.state.pendingLv + 1}`, W / 2, 250, 56, '#ffe25a');
-        text(run.state.cards.length === 1 ? '领取本次升级奖励' : '挑一个，马上变强', W / 2, 315, 28, '#fff');
-        run.state.cards.forEach((id, i) => {
-          const c = cardInfo(id), y = CARD.y0 + i * CARD.gap, on = i === run.state.sel;
+        const s = run.state, reroll = run.canReroll();
+        const title = s.formationChoice ? (s.trial ? '精英强化' : '城堡强化') : `升级！ Lv ${s.player.lvl - s.pendingLv + 1}`;
+        text(title, W / 2, 250, 56, '#ffe25a');
+        const instruction = s.startingPicks > 1 ? `留糖待选 · 还可选 ${s.picksLeft} 张` : s.cards.length === 1 ? '领取本次升级奖励' : '挑一个，马上变强';
+        text(instruction, W / 2, 315, 28, '#fff');
+        s.cards.forEach((id, i) => {
+          const c = cardInfo(id), y = CARD.y0 + i * CARD.gap, on = i === s.sel;
+          const pinned = s.pinnedCard === i, evolution = !canPin(id);
           roundRect(CARD.x, y + 6, CARD.w, CARD.h, 26, '#b0742a');
-          roundRect(CARD.x, y, CARD.w, CARD.h, 26, id === 'meteor' ? '#fff3c4' : '#fffaf0', on ? '#ff7aa8' : '#3a2418', on ? 8 : 4);
-          roundRect(CARD.x + 26, y + 40, 130, 130, 24, '#ffe9c7', '#3a2418', 3); c.icon(CARD.x + 91, y + 105);
+          roundRect(CARD.x, y, CARD.w, CARD.h, 26, evolution ? '#fff3c4' : c.special ? '#eaf8fa' : id === 'save-pick' ? '#eef1ff' : '#fffaf0', pinned ? '#478d79' : on && !touchOnly ? '#ff7aa8' : '#3a2418', (on && !touchOnly) || pinned ? 8 : 4);
+          roundRect(CARD.x + 26, y + 40, 130, 130, 24, '#ffe9c7', '#3a2418', 3); c.icon(CARD.x + 91, y + (reroll ? 95 : 105));
           text(c.name, CARD.x + 182, y + 52, 36, '#3a2418', 'left', null);
-          text(c.lv, CARD.x + CARD.w - 26, y + 52, 28, '#ff6b8f', 'right', null);
-          c.desc.split('\n').forEach((ln, k) => text(ln, CARD.x + 182, y + 112 + k * 40, k ? 22 : 27, k ? '#c0562a' : '#6b4a3a', 'left', null));
+          if (c.special) roundRect(CARD.x + CARD.w - 138, y + 32, 112, 40, 11, '#3e7781');
+          text(c.lv, CARD.x + CARD.w - (c.special ? 82 : 26), y + 52, c.special ? 23 : 28, c.special ? '#fff' : '#ff6b8f', c.special ? 'center' : 'right', null);
+          c.desc.split('\n').forEach((ln, k) => text(ln, CARD.x + 182, y + 112 + k * 40, c.special ? 22 : k ? 22 : 27, k ? '#98502f' : '#6b4a3a', 'left', null));
+          if (reroll && evolution) text('自动保留', CARD.x + 91, y + 184, 19, '#396d5d', 'center', null);
+          if (reroll && !evolution) {
+            roundRect(CARD.x + 26, y + 151, 130, 50, 13, pinned ? '#458a75' : '#77867b', '#3a2418', 2);
+            text(pinned ? '已保留' : '保留', CARD.x + 91, y + 176, 22, '#fff');
+          }
         });
-        text(touchOnly ? '点击卡片确认' : `${run.state.sel + 1} 号卡已选中 · Enter 确认`, W / 2, CARD.y0 + run.state.cards.length * CARD.gap + 10, 22, '#fff');
+        text(touchOnly ? (reroll ? '点卡生效 · 保留只用于换牌' : '点击卡片确认') : `${s.sel + 1} 号卡 · Enter 确认${reroll ? ' · F 保留 · R 换牌' : ''}`, W / 2, CARD.y0 + s.cards.length * CARD.gap + 10, 22, '#fff');
+        if (reroll) button(REROLL.x, REROLL.y, REROLL.w, REROLL.h, `免费换牌 · 剩 ${s.rerolls} 次`, '#527e96', 28);
+        else if (redesign && s.rolled) text(`本轮已换牌 · 本局剩 ${s.rerolls} 次`, W / 2, 1173, 24, '#e6fff0');
       },
     },
     pause: {
       update() {
         const t = takeTap();
+        if (run.state.trial && inRect(t, TRIAL_SETTLE.x, TRIAL_SETTLE.y, TRIAL_SETTLE.w, TRIAL_SETTLE.h)) { run.settleTrial(); return; }
         const settings = PAUSE_SETTINGS;
         if (inRect(t, settings.x, settings.y, settings.w, settings.h)) { openSettings('pause'); return; }
         if (redesign && inRect(t, PAUSE_GUIDE.x, PAUSE_GUIDE.y, PAUSE_GUIDE.w, PAUSE_GUIDE.h)) { openGuide('pause'); return; }
@@ -821,6 +1040,7 @@ function createMeowGame({
         const settings = PAUSE_SETTINGS;
         button(settings.x, settings.y, settings.w, settings.h, '设置', '#8fc7ff', 34);
         if (redesign) button(PAUSE_GUIDE.x, PAUSE_GUIDE.y, PAUSE_GUIDE.w, PAUSE_GUIDE.h, '玩法', '#4b907d', 34);
+        if (run.state.trial) button(TRIAL_SETTLE.x, TRIAL_SETTLE.y, TRIAL_SETTLE.w, TRIAL_SETTLE.h, '结算并结束', '#527e96', 30);
       },
     },
     guide: {
@@ -887,10 +1107,26 @@ function createMeowGame({
     results: { update: updateEnd, draw: drawEnd },
   };
 
+  const SAVE_RETRY = { x: 205, y: 702, w: 310, h: 76 };
   function step() {
-    if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+    if (run.saveStatus) {
+      const t = takeTap(), r = SAVE_RETRY;
+      if (run.saveStatus !== 'saving' && (pressed('Enter') || inRect(t, r.x, r.y, r.w, r.h))) {
+        run.retrySave();
+        syncVolume();
+      }
+      hit.clear();
+      return;
+    }
+    if (pressed('KeyM')) { setMuted(!meta.muted); hit.delete('KeyM'); }
     const before = run.scene;
+    const cards = run.state.cards;
     scenes[before].update(STEP);
+    if (redesign && run.scene === 'levelup' && (before !== 'levelup' || cards !== run.state.cards)) {
+      tap = cardPress = null;
+      cardRelease = -1;
+      cardLock = 0.22;
+    }
     if (before === 'play' && run.scene !== 'play') joy = null;
     hit.clear();
   }
@@ -907,7 +1143,19 @@ function createMeowGame({
     if (draw) drawFrame();
   }
   function drawFrame() {
-    present(() => scenes[run.scene].draw());
+    present(() => {
+      scenes[run.scene].draw();
+      if (!run.saveStatus) return;
+      const r = SAVE_RETRY;
+      dim(0.65);
+      roundRect(50, 466, 620, 348, 28, '#fff7e4', '#583d30', 4);
+      const status = run.saveStatus;
+      text(status === 'saving' ? '正在保存' : status === 'read' ? '暂时无法读取存档' : '进度还没保存成功', W / 2, 540, 42, '#583d30', 'center', null);
+      if (status !== 'saving') {
+        text('点重试后继续', W / 2, 628, 27, '#694b38', 'center', null);
+        button(r.x, r.y, r.w, r.h, '重试', '#577b6c', 33);
+      }
+    });
   }
   function suspend() {
     suspended = true;
@@ -918,6 +1166,8 @@ function createMeowGame({
   }
   function resume() {
     suspended = false;
+    if (run.saveStatus) run.retrySave();
+    syncVolume();
     resetClock();
     drawFrame();
   }
@@ -941,7 +1191,8 @@ function createMeowGame({
     },
     keyUp(code) { down.delete(code); },
     setParticleDrawLimit(limit) { particleDrawLimit = limit; },
-    syncVolume() { setMuted(muted); },
+    syncVolume,
+    refreshStorage() { run.refreshMeta(); syncVolume(); },
     pointerStart, pointerMove, pointerEnd, clearInput, tick, drawFrame, suspend, resume,
   };
 }

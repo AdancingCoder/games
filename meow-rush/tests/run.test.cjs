@@ -11,12 +11,13 @@ const idle = { x: 0, y: 0 };
 
 function start(overrides = {}, options = {}) {
   const config = JSON.parse(JSON.stringify(CONFIG));
+  const data = new Map();
   for (const [key, value] of Object.entries({ opening_jellies: 0, spawn_rate_start: 0, spawn_rate_end: 0, ...overrides })) {
     config[key].value = value;
   }
   return createRun({
     CONFIG: config, CHAPTERS, W, H, tone() {}, initialScene: 'play', fixedSeed: 1,
-    storage: { read() {}, write() {} },
+    storage: { read: key => data.get(key), write: (key, value) => { data.set(key, value); } },
     ...options,
   });
 }
@@ -26,7 +27,8 @@ function fireTestShot(game, x = 0, y = 0) {
 }
 
 test('permanent upgrade previews match the purchased values and next run', () => {
-  const game = start({}, { storage: { read: () => '{"gold":80}', write() {} } });
+  const data = new Map([['meow-rush-meta', '{"gold":80}']]);
+  const game = start({}, { storage: { read: key => data.get(key), write: (key, value) => { data.set(key, value); } } });
   const preview = Object.fromEntries(game.SHOP.map(({ key }) => [key, game.baseStat(key, game.meta[key] + 1)]));
   assert.deepEqual(preview, { hp: 160, speed: 420, magnet: 204 });
 
@@ -50,11 +52,89 @@ test('an old explorer hat migrates to a separate slot and can be worn with the r
   assert.equal(game.meta.hat, 1);
   assert.equal(game.meta.effect, 1);
 
-  game.meta.skin = 2;
-  game.saveMeta();
+  game.updateMeta(progress => { progress.skin = 2; });
   const reopened = start({}, options);
   assert.equal(reopened.meta.skin, 2);
   assert.equal(reopened.meta.hat, 1);
+});
+
+const META_KEY = 'meow-rush-meta';
+
+test('a transient read failure protects the original save until a successful retry', () => {
+  const original = '{"gold":120,"unlocked":4,"completed":5}';
+  const data = new Map([[META_KEY, original]]);
+  let failRead = true;
+  const storage = {
+    read(key) { if (failRead) throw new Error('read failure'); return data.get(key); },
+    write(key, value) { data.set(key, value); },
+  };
+  const game = start({}, { redesign: REDESIGN, storage });
+  assert.equal(game.saveStatus, 'read');
+  assert.equal(game.updateMeta(progress => { progress.sensitivity = 4; }), false);
+  assert.equal(data.get(META_KEY), original);
+  failRead = false;
+  game.retrySave();
+  assert.equal(game.saveStatus, '');
+  game.updateMeta(progress => { progress.sensitivity = 4; });
+  assert.equal(game.meta.gold, 120);
+  assert.equal(game.meta.completed, 5);
+  assert.equal(JSON.parse(data.get(META_KEY)).sensitivity, 4);
+});
+
+test('a purchase stays pending on write failure and the same retry cannot charge twice', () => {
+  const data = new Map([[META_KEY, '{"gold":100}']]);
+  let failure = 'before';
+  const storage = {
+    read: key => data.get(key),
+    write(key, value) {
+      if (key === META_KEY && failure === 'before') throw new Error('write failure');
+      data.set(key, value);
+      if (key === META_KEY && failure === 'after') throw new Error('missing acknowledgement');
+    },
+  };
+  const game = start({}, { storage });
+  game.buy('hp');
+  assert.equal(game.saveStatus, 'write');
+  assert.equal(game.meta.gold, 100);
+  assert.equal(game.meta.hp, 0);
+  assert.equal(game.events.filter(event => event.type === 'buy').length, 0);
+  failure = 'after';
+  game.retrySave();
+  assert.equal(game.saveStatus, 'write');
+  assert.equal(JSON.parse(data.get(META_KEY)).gold, 85);
+  failure = '';
+  game.retrySave();
+  game.retrySave();
+  assert.equal(game.meta.gold, 85);
+  assert.equal(game.meta.hp, 1);
+  assert.equal(game.events.filter(event => event.type === 'buy').length, 1);
+});
+
+test('valid backup protects progress when the primary JSON is corrupt', () => {
+  const backup = '{"gold":80,"completed":5,"muted":1}';
+  const data = new Map([[META_KEY, '{broken'], [`${META_KEY}-backup`, backup]]);
+  const storage = { read: key => data.get(key), write: (key, value) => { data.set(key, value); } };
+  const game = start({}, { redesign: REDESIGN, storage });
+  assert.equal(game.meta.gold, 80);
+  assert.equal(game.meta.muted, 1);
+  game.buy('speed');
+  assert.equal(data.get(`${META_KEY}-backup`), backup);
+  assert.equal(start({}, { redesign: REDESIGN, storage }).meta.speed, 1);
+  data.set(META_KEY, '{broken');
+  data.set(`${META_KEY}-backup`, '[]');
+  const locked = start({}, { redesign: REDESIGN, storage });
+  assert.equal(locked.saveStatus, 'read');
+  locked.buy('hp');
+  assert.equal(data.get(META_KEY), '{broken');
+});
+
+test('the same store rebases purchases from two loaded instances before writing', () => {
+  const data = new Map([[META_KEY, '{"gold":100}']]);
+  const storage = { read: key => data.get(key), write: (key, value) => { data.set(key, value); } };
+  const a = start({}, { storage }), b = start({}, { storage });
+  a.buy('hp');
+  b.buy('speed');
+  assert.deepEqual([b.meta.hp, b.meta.speed, b.meta.gold], [1, 1, 70]);
 });
 
 function killJelly(game, id) {
@@ -65,6 +145,518 @@ function killJelly(game, id) {
   fireTestShot(game, 350, 0);
   game.updatePlay(STEP, idle);
 }
+
+function offerUpgrade(game) {
+  game.state.player.xp = game.state.player.need;
+  game.state.nextLevelAt = 0;
+  game.updatePlay(STEP, idle);
+  assert.equal(game.scene, 'levelup');
+}
+
+test('a reroll preserves the pinned card and evolution and cannot repeat in the same offer', () => {
+  const game = start({}, { redesign: REDESIGN });
+  const s = game.state;
+  s.opened = true;
+  s.player.lvl = 4;
+  s.weapons = { star: 4, boots: 1 };
+  offerUpgrade(game);
+  assert.equal(s.cards[0], 'meteor');
+  const before = s.cards.slice();
+  game.toggleCardPin(1);
+  assert.equal(game.rerollCards(), true);
+  assert.deepEqual(s.cards.slice(0, 2), before.slice(0, 2));
+  assert(!before.includes(s.cards[2]));
+  assert.equal(s.rerolls, 1);
+  assert.equal(game.rerollCards(), false);
+  game.pickCard(0);
+  offerUpgrade(game);
+  assert.equal(game.rerollCards(), true);
+  assert.equal(s.rerolls, 0);
+  game.pickCard(0);
+  offerUpgrade(game);
+  assert.equal(game.rerollCards(), false);
+});
+
+test('saving a pick lets the next experience upgrade award two distinct cards', () => {
+  const game = start({}, { redesign: REDESIGN });
+  const s = game.state;
+  s.opened = true;
+  offerUpgrade(game);
+  s.cards[0] = 'save-pick';
+  game.pickCard(0);
+  assert.deepEqual(s.weapons, { star: 1 });
+  offerUpgrade(game);
+  const [first, second] = s.cards;
+  assert.equal(s.picksLeft, 2);
+  game.pickCard(0);
+  assert.equal(game.scene, 'levelup');
+  assert.equal(s.picksLeft, 1);
+  assert(!s.cards.includes(first));
+  assert.equal(game.rerollCards(), false);
+  game.pickCard(0);
+  assert.equal(game.scene, 'play');
+  assert.equal(s.pendingLv, 0);
+  assert(s.weapons[first] && s.weapons[second]);
+  offerUpgrade(game);
+  assert.equal(s.picksLeft, 1);
+});
+
+test('frost claw slows ordinary enemies and applies its per-target cooldown', () => {
+  const game = start({}, { redesign: REDESIGN });
+  const s = game.state;
+  s.opened = true;
+  s.weapons.claw = 1;
+  s.frostClaw = true;
+  const enemy = { id: 1, kind: 'jelly', x: 150, y: 0, hp: 500, r: 20, speed: 100, kx: 0, ky: 0, wob: 0 };
+  s.enemies.push(enemy);
+  s.clawWind = { angle: 0, left: 0 };
+  game.updatePlay(STEP, idle);
+  const until = enemy.frostUntil;
+  assert.equal(until, s.t + REDESIGN.frost.duration);
+  enemy.kx = 0;
+  const before = enemy.x;
+  s.clawWind = { angle: 0, left: 0 };
+  game.updatePlay(STEP, idle);
+  assert(Math.abs(before - enemy.x - 100 * REDESIGN.frost.speed * STEP) < 1e-6);
+  assert.equal(enemy.frostUntil, until);
+});
+
+test('trial starts with an active horde and only advances after clearing a full boss group', () => {
+  let saved = '{"cur":3,"unlocked":4,"completed":4,"trialWave":15,"trialBest":282}';
+  const options = { redesign: REDESIGN, campaignOnly: true, storage: { read: () => saved, write: (_, value) => { saved = value; } } };
+  const game = start({}, options);
+  assert.equal(game.trialUnlocked(), false);
+  game.reset('trial');
+  assert.equal(game.state.trial, false);
+  game.updateMeta(progress => { progress.completed = 5; });
+  game.reset('trial');
+  const s = game.state;
+  assert.equal(s.trial, true);
+  assert.equal(game.hasNextChapter, false);
+  game.updatePlay(STEP, idle);
+  assert.equal(s.enemies.length, REDESIGN.trial.openingCount);
+  for (let frame = 0; frame < 60; frame++) game.updatePlay(STEP, idle);
+  assert(s.enemies.length > REDESIGN.trial.openingCount);
+  s.t = REDESIGN.trial.arrival;
+  s.player.iframe = 900;
+  game.updatePlay(STEP, idle);
+  const firstHp = s.boss.maxHp;
+  s.weapons.star = 5;
+  s.player.x = s.boss.x;
+  s.player.y = s.boss.y;
+  fireTestShot(game, s.boss.x, s.boss.y);
+  game.updatePlay(STEP, idle);
+  if (game.scene === 'levelup') game.pickCard(0);
+  assert.equal(game.scene, 'play');
+  assert.equal(s.boss, null);
+  assert.equal(s.trialBosses, 1);
+  assert.equal(s.weapons.star, 5);
+  const firstCheckpoint = start({}, options).meta;
+  assert(firstCheckpoint.gold > 0);
+  assert.equal(firstCheckpoint.trialBossRecord, 1);
+  assert.equal(firstCheckpoint.trialRoundRecord, 1);
+  assert.equal(firstCheckpoint.runs, 0);
+  s.t = s.nextTrialBoss;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.trialBossPending, 2);
+  s.t = s.trialEntryAt;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.trialBossGroup.length, 2);
+  assert(s.trialBossGroup.reduce((hp, boss) => hp + boss.maxHp, 0) > firstHp);
+  if (game.scene === 'levelup') game.pickCard(0);
+  assert.equal(game.scene, 'play');
+  const [melee, ranged] = s.trialBossGroup;
+  assert.equal(melee.ai.role, 'melee');
+  assert.equal(ranged.ai.role, 'ranged');
+  melee.x = s.player.x - 270; melee.y = s.player.y;
+  ranged.x = s.player.x + 350; ranged.y = s.player.y;
+  for (const boss of s.trialBossGroup) Object.assign(boss.ai, { mode: 'ready', entryUntil: 0 });
+  game.updatePlay(STEP, idle);
+  assert.equal(melee.ai.mode, 'wind');
+  assert.equal(ranged.ai.mode, 'special');
+  assert.equal(s.trialAttacks[0].kind, 'cake');
+  for (const boss of [...s.trialBossGroup]) {
+    fireTestShot(game, boss.x, boss.y);
+    game.updatePlay(STEP, idle);
+    if (game.scene === 'levelup') game.pickCard(0);
+    if (s.trialBosses === 2) assert.equal(s.trialRounds, 1);
+  }
+  assert.equal(s.trialBosses, 3);
+  assert.equal(s.trialRounds, 2);
+  assert.equal(s.trialAttacks.length, 0);
+  const secondCheckpoint = start({}, options).meta;
+  assert(secondCheckpoint.gold > firstCheckpoint.gold);
+  assert.equal(secondCheckpoint.trialBossRecord, 3);
+  s.t = s.nextTrialBoss;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.trialBossPending, 4);
+  game.scene = 'pause';
+  game.settleTrial();
+  assert.equal(game.scene, 'results');
+  const gold = game.meta.gold;
+  game.settleTrial();
+  assert.equal(game.meta.gold, gold);
+  assert.equal(gold, s.goldEarned);
+  const reloaded = start({}, options);
+  assert.equal(reloaded.meta.trialBossRecord, 3);
+  assert.equal(reloaded.meta.trialRoundRecord, 2);
+  assert(reloaded.meta.trialSurvival > REDESIGN.trial.arrival);
+  assert.equal(reloaded.meta.trialWave, 15);
+  assert.equal(reloaded.meta.trialBest, 282);
+  assert.equal(reloaded.meta.cur, 3);
+  assert.equal(reloaded.meta.best, 0);
+});
+
+test('the trial boost expires on the ground and accelerates weapon cooldown after pickup', () => {
+  const redesign = { ...REDESIGN, boost: { ...REDESIGN.boost, chance: 1 } };
+  const game = start({}, { redesign, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  s.opened = true;
+  s.t = 25;
+  killJelly(game, 10);
+  assert(s.boostDrop);
+  s.boostDrop.life = STEP / 2;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.boostDrop, null);
+  assert.equal(s.boostUntil, 0);
+  s.t = s.nextBoostAt;
+  killJelly(game, 11);
+  assert(s.boostDrop);
+  s.player.x = s.boostDrop.x;
+  s.player.y = s.boostDrop.y;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.boostUntil, s.t + redesign.boost.duration);
+  s.timers.star = 1;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.timers.star, 1 - STEP * redesign.boost.rate);
+});
+
+test('five maxed attack skills unlock trial mastery even with level-one boots', () => {
+  const redesign = { ...REDESIGN, trial: { ...REDESIGN.trial, cards: {} } };
+  const game = start({}, { redesign, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  s.player.lvl = 31;
+  s.weapons = { star: 5, fish: 5, wave: 5, claw: 5, yarn: 5, boots: 1 };
+  s.evolved = s.clawEvolved = s.chainBurst = s.frostClaw = s.tacticUsed = true;
+  Object.assign(s.trialPowers, Object.fromEntries(Object.keys(REDESIGN.trial.cards).map(id => [id, true])));
+  offerUpgrade(game);
+  assert(s.cards.includes('mastery-damage'));
+  assert(s.cards.includes('mastery-rate'));
+  game.pickCard(s.cards.indexOf('mastery-rate'));
+  assert.equal(s.masteryRate, 1);
+  s.timers.star = 1;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.timers.star, 1 - STEP * (1 + REDESIGN.trial.masteryRate));
+});
+
+test('trial tide damages enemies and moves them toward the fish orbit', () => {
+  const game = start({}, { redesign: REDESIGN, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  s.opened = true;
+  s.weapons.fish = s.weapons.wave = 1;
+  s.trialPowers.tide = true;
+  const enemy = { id: 1, kind: 'jelly', x: 150, y: 0, hp: 500, r: 20, speed: 0, kx: 0, ky: 0, wob: 0, fishCd: 1 };
+  s.enemies.push(enemy);
+  s.rings.push({ x: 0, y: 0, r: 145, max: 220, dmg: 13, hit: new Set() });
+  game.updatePlay(STEP, idle);
+  assert(enemy.kx < 0);
+  assert(s.damage.fish > 0);
+  assert(s.damage.wave > 0);
+});
+
+test('trial forms swap automatically at boss transitions and carry over giant growth', () => {
+  const game = start({}, { redesign: REDESIGN, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  s.opened = true;
+  s.kills = 100;
+  offerUpgrade(game);
+  s.cards[0] = 'giant';
+  game.pickCard(0);
+  assert.equal(s.giantAt, 160);
+  s.weapons.fish = 3;
+  assert.equal(s.player.size, 1);
+  s.kills = 159;
+  killJelly(game, 18);
+  assert.equal(s.giantSteps, 1);
+  assert.equal(s.player.size, 1);
+  offerUpgrade(game);
+  s.cards[0] = 'tiny';
+  const reach = () => { const fish = game.fishPositions()[0]; return Math.hypot(fish.x - s.player.x, fish.y - s.player.y); };
+  const normal = reach();
+  game.pickCard(0);
+  assert.equal(s.player.size, 0.68);
+  const reduced = reach();
+  assert(reduced < normal);
+  s.t = s.nextTrialBoss;
+  s.player.iframe = 900;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.trialForm, 'giant');
+  assert.equal(s.player.size, 1.12 + 0.17);
+  assert(reach() > normal);
+  fireTestShot(game, s.boss.x, s.boss.y);
+  game.updatePlay(STEP, idle);
+  assert.equal(s.trialForm, 'tiny');
+  assert(Math.abs(reach() - reduced) < 1e-8);
+});
+
+test('trial round quotas double and batches respect the active boss budget', () => {
+  const redesign = { ...REDESIGN, trial: { ...REDESIGN.trial, spawnStart: 0, spawnMax: 0 } };
+  const game = start({}, { redesign, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  assert.deepEqual(Array.from({ length: 7 }, (_, i) => { s.trialRounds = i; return game.trialGroupSize(); }), [1, 2, 4, 8, 16, 32, 64]);
+  s.trialRounds = 5;
+  s.trialPowers.giant = true;
+  s.giantSteps = 0;
+  s.opened = true;
+  s.nextTrialElite = Infinity;
+  s.player.iframe = 600;
+  s.t = s.nextTrialBoss;
+  game.updatePlay(STEP, { x: 1, y: 0 });
+  assert.equal(s.trialBossPending, 32);
+  assert.equal(s.trialBossGroup.length, 0);
+  let cleared = 0;
+  while (cleared < 32) {
+    if (cleared === 0) s.t = s.trialEntryAt;
+    game.updatePlay(STEP, idle);
+    const batch = Math.min(32 - cleared, redesign.trial.bossActiveLimit);
+    assert.equal(s.trialBossGroup.length, batch);
+    assert.equal(s.trialEntryAngles.length, 3);
+    assert(s.trialBossGroup.some(boss => boss.x < s.player.x - 350));
+    assert(s.trialBossGroup.some(boss => boss.y > s.player.y + 350));
+    assert(s.trialBossGroup.some(boss => boss.y < s.player.y - 350));
+    assert(s.trialBossGroup.every(boss => boss.x - s.player.x < 0.5 * Math.hypot(boss.x - s.player.x, boss.y - s.player.y)));
+    for (const boss of s.trialBossGroup) fireTestShot(game, boss.x, boss.y);
+    game.updatePlay(STEP, idle);
+    if (game.scene === 'levelup') game.pickCard(0);
+    cleared += batch;
+    assert.equal(s.trialBosses, cleared);
+    if (cleared < 32) {
+      assert.equal(s.trialBossPending, 32 - cleared);
+      assert.equal(s.trialRounds, 5);
+      assert.equal(s.trialForm, 'giant');
+    }
+  }
+  assert.equal(s.trialRounds, 6);
+  assert.equal(s.trialBossPending, 0);
+  assert.equal(s.trialForm, 'normal');
+});
+
+test('trial bosses have double health, catch up from range, and warn before each low-health rush', () => {
+  const redesign = { ...REDESIGN, trial: { ...REDESIGN.trial, spawnStart: 0, spawnMax: 0 } };
+  const game = start({}, { redesign, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state, spec = redesign.trial.bossCombat;
+  s.opened = true;
+  s.nextTrialElite = Infinity;
+  s.t = s.nextTrialBoss;
+  s.player.iframe = 900;
+  s.timers.star = 900;
+  game.updatePlay(STEP, idle);
+  const boss = s.boss;
+  assert.equal(boss.maxHp, redesign.bossHealth * redesign.trial.boss * 2);
+  assert.equal(boss.dmg, spec.contactDamage);
+  boss.y = -500;
+  game.updatePlay(STEP, idle);
+  assert(boss.y > -500 + 250 * STEP);
+
+  boss.hp = boss.maxHp * 0.19;
+  boss.ai.attackIndex = 1;
+  boss.ai.mode = 'ready';
+  let warnings = 0, charges = 0, last = boss.ai.mode;
+  for (let frame = 0; frame < 300 && boss.ai.mode !== 'rest'; frame++) {
+    game.updatePlay(STEP, idle);
+    const mode = boss.ai.mode;
+    if (mode === 'wind' && last !== mode) warnings++;
+    if (mode === 'dash' && last !== mode) charges++;
+    last = mode;
+  }
+  assert.equal(warnings, 3);
+  assert.equal(charges, 3);
+  assert.equal(boss.ai.mode, 'rest');
+  assert.equal(game.bossWarningLength(), spec.chargeSpeed * spec.chargeTime);
+
+  Object.assign(boss, { x: -110, y: 0 });
+  Object.assign(boss.ai, { mode: 'dash', t: spec.chargeTime - STEP / 2, dx: 1, dy: 0 });
+  s.player.iframe = 0;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.player.hp, s.player.maxHp - spec.chargeDamage);
+});
+
+test('all five trial boss attacks warn first and damage only inside their own area', () => {
+  const redesign = { ...REDESIGN, trial: { ...REDESIGN.trial, spawnStart: 0, spawnMax: 0 } };
+  const setup = (index, range) => {
+    const game = start({}, { redesign, storage: { read: () => '{"completed":5}', write() {} } });
+    game.reset('trial');
+    const s = game.state;
+    s.opened = true;
+    s.nextTrialElite = Infinity;
+    s.player.x = range;
+    s.t = s.nextTrialBoss;
+    s.timers.star = 900;
+    game.updatePlay(STEP, idle);
+    Object.assign(s.boss, { x: 0, y: 0 });
+    s.boss.ai.mode = 'ready';
+    s.boss.ai.summon = -100;
+    s.boss.ai.attackIndex = index;
+    game.updatePlay(STEP, idle);
+    return game;
+  };
+  const scenarios = [[0, 'cake', 175], [2, 'fan', 225], [3, 'slam', 150], [4, 'ring', 230], [5, 'syrup', 230]];
+  for (const [index, kind, range] of scenarios) {
+    const game = setup(index, range);
+    const s = game.state, hp = s.player.hp;
+    assert.equal(s.trialAttacks[0].kind, kind);
+    assert(s.trialAttacks[0].fireAt > s.t);
+    assert.equal(s.player.hp, hp);
+    while (s.trialAttacks.length) game.updatePlay(STEP, idle);
+    assert.equal(s.player.hp, hp - redesign.trial.bossAttacks[kind].damage);
+    assert.equal(s.boss.ai.mode, 'rest');
+
+    const dodge = setup(index, range);
+    const dodged = dodge.state;
+    if (kind === 'ring') { dodged.player.x = 0; dodged.player.y = range; }
+    else dodged.player.y = 500;
+    while (dodged.trialAttacks.length) dodge.updatePlay(STEP, idle);
+    assert.equal(dodged.player.hp, dodged.player.maxHp);
+  }
+});
+
+test('ranged bosses close large gaps and lock in a predicted cake landing spot', () => {
+  const redesign = { ...REDESIGN, trial: { ...REDESIGN.trial, spawnStart: 0, spawnMax: 0 } };
+  const game = start({}, { redesign, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  s.opened = true;
+  s.nextTrialElite = Infinity;
+  s.trialRounds = 1;
+  s.t = s.nextTrialBoss;
+  game.updatePlay(STEP, idle);
+  s.t = s.trialEntryAt;
+  game.updatePlay(STEP, idle);
+  const boss = s.trialBossGroup.find(boss => boss.ai.role === 'ranged');
+  Object.assign(boss, { x: -650, y: 0 });
+  Object.assign(boss.ai, { mode: 'ready', entryUntil: 0 });
+  game.updatePlay(STEP, idle);
+  assert.equal(boss.ai.mode, 'walk');
+  assert.equal(s.trialAttacks.length, 0);
+  game.updatePlay(STEP, idle);
+  assert(boss.x > -650);
+  boss.x = -330;
+  boss.ai.mode = 'ready';
+  game.updatePlay(STEP, { x: 1, y: 0 });
+  const cast = s.trialAttacks[0];
+  assert.equal(cast.boss, boss);
+  assert(cast.x > s.player.x + 50);
+  const target = cast.x;
+  game.updatePlay(STEP, { x: -1, y: 0 });
+  assert.equal(cast.x, target);
+});
+
+test('trial boss rounds trim existing effects and separate overlapping boss bodies', () => {
+  const redesign = { ...REDESIGN, trial: { ...REDESIGN.trial, spawnStart: 0, spawnMax: 0 } };
+  const game = start({}, { redesign, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  s.opened = true;
+  s.nextTrialElite = Infinity;
+  s.trialRounds = 1;
+  s.parts = Array.from({ length: 220 }, () => ({ x: 0, y: 0, vx: 0, vy: 0, life: 1, rot: 0 }));
+  s.t = s.nextTrialBoss;
+  game.updatePlay(STEP, idle);
+  assert.equal(s.parts.length, 155);
+  s.t = s.trialEntryAt;
+  game.updatePlay(STEP, idle);
+  const [melee, ranged] = s.trialBossGroup;
+  for (const boss of [melee, ranged]) {
+    Object.assign(boss, { x: 275, y: 0 });
+    Object.assign(boss.ai, { mode: 'rest', t: 0, entryUntil: 0 });
+  }
+  game.updatePlay(STEP, idle);
+  assert(melee.x < ranged.x);
+  assert(ranged.x - melee.x > 3);
+});
+
+test('the level-45 trial hand keeps two lasting upgrades even with an active boost and level-one boots', () => {
+  const game = start({}, { redesign: REDESIGN, storage: { read: () => '{"completed":5}', write() {} } });
+  game.reset('trial');
+  const s = game.state;
+  s.player.lvl = 44;
+  s.weapons = { star: 5, fish: 5, wave: 5, claw: 5, yarn: 5, boots: 1 };
+  s.evolved = s.clawEvolved = s.chainBurst = s.frostClaw = s.tacticUsed = true;
+  for (const [id, info] of Object.entries(REDESIGN.trial.cards)) if (!info.repeat) s.trialPowers[id] = true;
+  s.boostUntil = 7;
+  offerUpgrade(game);
+  const wasLasting = id => id.startsWith('mastery-') || id.endsWith('-focus');
+  assert(s.cards.filter(wasLasting).length >= 2);
+  assert(!s.cards.includes('surge'));
+  const available = s.cards.findIndex(id => id.endsWith('-focus'));
+  assert(available >= 0);
+  const picked = s.cards[available];
+  game.pickCard(available);
+  assert.equal(s.trialPowers[picked], 1);
+});
+
+test('redesigned stars keep their central long-range shot when the meteor volley is ready', () => {
+  const game = start({}, { redesign: REDESIGN });
+  const { state } = game;
+  state.opened = true;
+  state.weapons.star = 4;
+  state.evolved = true;
+  state.timers.star = 0;
+  state.enemies.push({ id: 1, kind: 'jelly', x: 500, y: 0, hp: 100, r: 26, speed: 0, kx: 0, ky: 0, wob: 0, flash: 0, fishCd: 0 });
+  game.updatePlay(STEP, idle);
+  assert.equal(state.meteorAt, 0);
+  assert.equal(state.shots.length, 2);
+  assert.equal(state.shots[0].vy, 0);
+  assert(state.shots.every(shot => !shot.followsPlayer));
+});
+
+test('the final chapter offers one formation card without spending experience', () => {
+  const game = start({}, {
+    redesign: REDESIGN, campaignOnly: true,
+    storage: { read: () => '{"unlocked":4,"cur":4}', write() {} },
+  });
+  const { state } = game;
+  state.t = 125;
+  state.player.lvl = 6;
+  state.player.xp = 3;
+  state.weapons = { star: 4, boots: 1 };
+  game.updatePlay(STEP, idle);
+  assert.equal(game.scene, 'levelup');
+  assert.equal(state.formationChoice, true);
+  assert.equal(state.cards[0], 'meteor');
+  game.pickCard(0);
+  assert.equal(state.player.lvl, 6);
+  assert.equal(state.player.xp, 3);
+  assert.equal(state.pendingLv, 0);
+  assert.equal(state.evolved, true);
+  state.t = 130;
+  game.updatePlay(STEP, idle);
+  assert.equal(game.scene, 'play');
+  assert.equal(game.events.filter(event => event.type === 'formation').length, 1);
+});
+
+test('a shockwave triggers a linked yarn bomb once at its marked radius', () => {
+  const game = start({}, { redesign: REDESIGN });
+  const { state } = game;
+  state.opened = true;
+  state.chainBurst = true;
+  state.bombs.push({ tx: 30, ty: 0, x0: 0, y0: 0, t: 0.15, dur: 0.32, r: 106, dmg: 28 });
+  state.rings.push({ x: 0, y: 0, r: 13, max: 220, dmg: 13, hit: new Set() });
+  game.updatePlay(STEP, idle);
+  assert.equal(state.bombs.length, 0);
+  const blast = state.rings.find(ring => ring.blast);
+  assert.equal(blast.r, 106);
+  assert.equal(blast.linked, true);
+  game.updatePlay(STEP, idle);
+  assert.equal(blast.r, 106);
+  assert.equal(game.events.filter(event => event.type === 'chain-burst').length, 1);
+});
 
 test('the redesigned star evolution alternates radial and aimed volleys', () => {
   const game = start({}, { redesign: REDESIGN });
@@ -246,8 +838,7 @@ test('the mini-game campaign unlocks and saves five chapters without extending p
     assert.equal(game.scene, 'results');
     assert.equal(game.meta.unlocked, Math.min(chapter + 1, last));
     if (game.hasNextChapter) {
-      game.meta.cur = chapter + 1;
-      game.saveMeta();
+      game.updateMeta(progress => { progress.cur = chapter + 1; });
       game.reset();
       game.scene = 'play';
     }
