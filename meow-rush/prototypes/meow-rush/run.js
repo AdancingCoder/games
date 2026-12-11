@@ -9,6 +9,8 @@ function createMeowRun({
   const arsenal = redesign?.weapons;
   const bootsBonus = arsenal ? 0.05 : tune.boots_bonus;
   const trial = redesign?.trial;
+  const bossMoves = redesign?.bossAttacks;
+  const trialChapter = CHAPTERS.findIndex(chapter => chapter.id && chapter.id === trial?.chapterId);
   const adRules = redesign?.rewardedAds;
   const view = viewport || { left: 0, top: 0, right: W, bottom: H };
 
@@ -48,7 +50,7 @@ function createMeowRun({
   const META_KEY = 'meow-rush-meta';
   const META_BACKUP_KEY = `${META_KEY}-backup`;
   const META_DEFAULT = { gold: 0, hp: 0, speed: 0, magnet: 0, best: 0, unlocked: 0, cur: 0, runs: 0, sensitivity: 3, muted: 0, sidebarRewardClaimed: 0,
-    rewardedAdDay: 0, rewardedAdCount: 0, rewardedAdAt: 0 };
+    rewardedAdDay: 0, rewardedAdCount: 0, rewardedAdAt: 0, sfxLevel: 2 };
   const saveSession = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   let saveSequence = 0, saveError = '', saving = false, pendingSave = null;
 
@@ -58,13 +60,14 @@ function createMeowRun({
       if (Number.isSafeInteger(saved[key]) && saved[key] >= 0) progress[key] = saved[key];
     }
     progress.unlocked = Math.min(maxChapter, progress.unlocked);
-    progress.cur = Math.min(progress.cur, progress.unlocked);
     progress.sensitivity = Math.max(1, Math.min(5, progress.sensitivity));
     progress.muted = progress.muted === 1 ? 1 : 0;
+    progress.sfxLevel = Math.max(1, Math.min(3, progress.sfxLevel));
     progress.savedOperations = Array.isArray(saved.savedOperations) ? saved.savedOperations.filter(id => typeof id === 'string').slice(-32) : [];
     if (redesign) {
       const finished = Number.isSafeInteger(saved.completed) ? saved.completed : progress.unlocked;
       progress.completed = Math.max(0, Math.min(CHAPTERS.length, finished));
+      progress.unlocked = Math.min(maxChapter, Math.max(progress.unlocked, progress.completed));
       const skin = Number.isSafeInteger(saved.skin) ? redesign.cosmetics.skins[saved.skin] : null;
       progress.skin = skin && progress.completed >= skin.chapter ? saved.skin : 0;
       const oldHat = saved.hat === undefined && saved.skin === 3;
@@ -77,6 +80,7 @@ function createMeowRun({
       }
       progress.version = 2;
     }
+    progress.cur = Math.min(progress.cur, progress.unlocked);
     return progress;
   }
   function decodeMeta(raw) {
@@ -148,16 +152,21 @@ function createMeowRun({
   function missionAt(i) { return redesign?.chapters[Math.min(i, redesign.chapters.length - 1)]; }
   function currentMission() { return state.trial ? trial : missionAt(state.chapter); }
   function bossArrival() { return state.trial ? state.nextTrialBoss : (currentMission()?.arrival ?? tune.boss_time); }
-  function trialUnlocked() { return Boolean(trial && meta.completed >= CHAPTERS.length); }
+  function campaignBossApproach() {
+    const approach = redesign?.campaignBossApproach;
+    return approach && !state.trial && currentMission()?.bossPattern && state.t >= bossArrival() - approach.lead ? approach : null;
+  }
+  function trialUnlocked() { return trialChapter >= 0 && meta.completed > trialChapter; }
+  function campaignTideAvailable(chapter) { return Boolean(missionAt(chapter)?.tide && redesign.campaignTide); }
   function trialGroupSize() { return 2 ** state.trialRounds; }
   const trialAttackOrders = {
     hybrid: ['cake', 'charge', 'fan', 'slam', 'ring', 'syrup'],
     melee: ['charge', 'slam'],
     ranged: ['cake', 'fan', 'ring', 'syrup'],
   };
-  const bossDashSpeed = () => state.trial ? trial.bossCombat.chargeSpeed : tune.boss_dash_speed;
+  const bossDashSpeed = () => state.trial ? trial.bossCombat.chargeSpeed : currentMission()?.bossPattern ? tune.boss_dash_speed * 1.32 : tune.boss_dash_speed;
   const bossDashTime = () => state.trial ? trial.bossCombat.chargeTime : 0.65;
-  const bossWarningLength = () => state.trial ? bossDashSpeed() * bossDashTime() : 560;
+  const bossWarningLength = () => state.trial || currentMission()?.bossPattern ? bossDashSpeed() * bossDashTime() : 560;
   const trialDamageBonus = level => Math.min(1.8, Math.log1p(level / 8) * 8 * trial.masteryDamage);
   const focusBonus = level => 0.1 * Math.log1p(level || 0);
   const focus = weapon => focusBonus(state.trialPowers?.[`${weapon}-focus`]);
@@ -285,8 +294,8 @@ function createMeowRun({
       enemies: [], shots: [], gems: [], parts: [], rings: [], slashes: [], bombs: [], texts: [],
       heart: null, nextHeartAt: 0,
       spawnAcc: 0, nextSurround: tune.surround_every, eliteDone: false, boss: null, bossSpawned: false,
-      bossStartedAt: 0, bossEndsAt: 0, killsAtBoss: 0,
-      pendingLv: 0, nextLevelAt: 0, cards: null, sel: 0, shake: 0, endT: 0, chapter: playingTrial ? CHAPTERS.length - 1 : meta.cur,
+      bossStartedAt: 0, bossEndsAt: 0, killsAtBoss: 0, bossAttacks: [], nextBossSoundAt: 0,
+      pendingLv: 0, nextLevelAt: 0, cards: null, sel: 0, shake: 0, endT: 0, chapter: playingTrial ? trialChapter : meta.cur,
       firstRun: meta.runs === 0, settled: false, adShown: false, adGold: 0, revived: false,
       banner: { text: meta.runs ? `第 ${meta.cur + 1} 关 · ${chapterAt(meta.cur).name}` : '按住屏幕拖动，攻击全自动', t: 3.5 },
     };
@@ -297,7 +306,7 @@ function createMeowRun({
     if (playingTrial) {
       Object.assign(state, { nextTrialBoss: trial.arrival, nextTrialElite: trial.firstElite, trialBosses: 0,
         trialRounds: 0, trialBossGroup: [], trialBossPending: 0, trialPowers: Object.create(null), trialForm: 'normal',
-        trialEntryAt: 0, trialEntryAngle: -Math.PI / 2, trialEntryAngles: [], trialAttacks: [], nextTrialSoundAt: 0,
+        trialEntryAt: 0, trialEntryAngle: -Math.PI / 2, trialEntryAngles: [],
         surgeOfferAt: 0, masteryDamage: 0, masteryRate: 0, bankedGold: 0 });
       addBanner('糖潮试炼 · 拾取经验壮大技能', 2.1);
     }
@@ -353,7 +362,10 @@ function createMeowRun({
     burst(e.x, e.y, k.colors, e.kind === 'boss' ? 120 : e.elite ? 30 : 9, e.kind === 'boss' ? 520 : 260);
     dropGem(e.x, e.y, e.elite ? 'gold' : k.gem);
     const p = state.player;
-    if (state.trial && e.kind !== 'boss') p.xp += trial.killXp;
+    if (e.kind !== 'boss') {
+      if (state.trial) p.xp += trial.killXp;
+      else if (state.t <= redesign?.openingKillXpUntil) p.xp++;
+    }
     if (state.trialPowers?.giant && e.kind !== 'boss' && state.giantSteps < 4 && state.kills >= state.giantAt) {
       state.giantSteps++;
       state.giantAt += 60;
@@ -371,17 +383,19 @@ function createMeowRun({
       state.nextHeartAt = state.t + tune.heal_drop_cooldown;
     }
     const boost = redesign?.boost;
-    if (boost && state.trial && e.kind !== 'boss' && !state.boostDrop
-      && state.t >= state.nextBoostAt && (e.elite || rng() < boost.chance)) {
-      state.boostDrop = { x: e.x, y: e.y, life: boost.lifetime, pull: false, v: 0 };
+    const eliteBoost = !state.trial && !state.bossSpawned && e.elite && !state.eliteBoostDropped && currentMission()?.eliteReward === 'boost';
+    if (boost && e.kind !== 'boss' && !state.boostDrop && (eliteBoost
+      || (state.trial && state.t >= state.nextBoostAt && (e.elite || rng() < boost.chance)))) {
+      if (eliteBoost) state.eliteBoostDropped = true;
+      state.boostDrop = { x: e.x, y: e.y, life: eliteBoost ? boost.eliteLifetime : boost.lifetime, pull: false, v: 0 };
       state.nextBoostAt = state.t + boost.interval;
       events.push({ type: 'boost-drop' });
     }
     events.push({ type: 'kill', kind: e.kind });
     if (e.kind === 'boss') {
       state.shake = 1;
+      retain(state.bossAttacks, attack => attack.boss !== e);
       if (state.trial) {
-        retain(state.trialAttacks, attack => attack.boss !== e);
         state.trialBosses++;
         state.goldEarned += Math.round(tune.gold_boss / Math.sqrt(trialGroupSize()));
         retain(state.trialBossGroup, boss => !boss.dead);
@@ -651,6 +665,8 @@ function createMeowRun({
       if (l < MAX_LV) pool.push({ id, w: l ? 1.3 : 1 });
     }
     if (arsenal && W_.yarn && W_.wave && !state.chainBurst) pool.push({ id: 'chain-burst', w: 1.5 });
+    if (!state.trial && campaignTideAvailable(state.chapter) && !state.tide && W_.fish && W_.wave
+      && state.player.lvl >= redesign.campaignTide.level) pool.push({ id: 'tide', w: 2.2 });
     if (arsenal && meta.completed >= redesign.cards.frostUnlock && W_.claw && W_.wave && !state.frostClaw) {
       pool.push({ id: 'frost-claw', w: 1.5 });
     }
@@ -717,6 +733,10 @@ function createMeowRun({
     } else if (arsenal && pool.length && pool[0].w === 5) {
       out.push(pool.shift().id);
     }
+    if (!state.trial && out.length < 3) {
+      const tide = pool.findIndex(card => card.id === 'tide');
+      if (tide >= 0) out.push(pool.splice(tide, 1)[0].id);
+    }
     while (out.length < 3 && pool.length) out.push(drawCard(pool));
     if (out.length < 3) out.push(arsenal && state.bossSpawned ? 'restock' : 'gold');
     if (arsenal && out.length < 3 && !out.includes('restock')) out.push('restock');
@@ -760,6 +780,7 @@ function createMeowRun({
     else if (id === 'claw-burst') { state.clawEvolved = true; state.timers.claw = 0; }
     else if (id === 'chain-burst') state.chainBurst = true;
     else if (id === 'frost-claw') state.frostClaw = true;
+    else if (id === 'tide' && !state.trial) state.tide = true;
     else if (id === 'mastery-damage') state.masteryDamage++;
     else if (id === 'mastery-rate') state.masteryRate++;
     else if (state.trial && trial.cards[id]) {
@@ -850,6 +871,7 @@ function createMeowRun({
     // Spawn: the horde thickens by the minute; surround rings; the elite wave; the boss.
     spawnHorde(dt);
     // Enemies chase, push apart, hit.
+    const recycleDistance = state.trial ? 1050 : (campaignBossApproach()?.recycleDistance ?? 1600);
     buildGrid();
     for (const e of state.enemies) {
       if (e.dead) continue;
@@ -875,14 +897,18 @@ function createMeowRun({
       const d = Math.hypot(e.x - p.x, e.y - p.y);
       if (d < e.r + 20 * p.size && p.iframe <= 0 && !(state.t < e.ai?.entryUntil)) {
         const charging = e.kind === 'boss' && (wasCharging || e.ai.mode === 'dash');
-        const damage = state.trial && charging ? trial.bossCombat.chargeDamage : e.dmg;
+        const campaign = charging && !state.trial && currentMission()?.bossPattern;
+        if (campaign && e.ai.dashHit) continue;
+        if (campaign) e.ai.dashHit = true;
+        const damage = state.trial && charging ? trial.bossCombat.chargeDamage
+          : campaign ? Math.round(48 * campaign.damage) : e.dmg;
         if (hitPlayer(damage)) return;
       }
-      if (d > (state.trial ? 1050 : 1600) && e.kind !== 'boss') { e.dead = true; } // left far behind: recycled
+      if (d > recycleDistance && e.kind !== 'boss') { e.dead = true; } // left far behind: recycled
     }
-    if (state.trial) {
-      for (const attack of state.trialAttacks) if (updateTrialAttack(attack, dt)) return;
-      retain(state.trialAttacks, attack => state.t < attack.endAt);
+    if (state.bossAttacks.length) {
+      for (const attack of state.bossAttacks) if (updateBossAttack(attack, dt)) return;
+      retain(state.bossAttacks, attack => state.t < attack.endAt);
     }
     buildGrid(); // enemies moved: weapons test against where they are now
     const existingShots = state.shots.length;
@@ -903,6 +929,7 @@ function createMeowRun({
       });
     }
     // Shockwaves expand.
+    const tide = state.trialPowers?.tide || state.tide;
     for (const r of state.rings) {
       if (r.blast && arsenal) continue;
       const previous = r.r;
@@ -912,15 +939,15 @@ function createMeowRun({
         if (r.hit.has(e.id) || Math.abs(d - r.r) >= e.r + 16) return;
         r.hit.add(e.id);
         const push = state.trial ? 100 : 420;
-        if (state.trialPowers?.tide && e.kind !== 'boss') {
+        if (tide && e.kind !== 'boss') {
           const reach = fishRadius(state.weapons.fish);
           const distance = Math.hypot(e.x - p.x, e.y - p.y) || 1;
           const impulse = Math.max(-280, Math.min(140, (reach - distance) * 4)) / distance;
           hurtEnemy(e, r.dmg, (e.x - p.x) * impulse, (e.y - p.y) * impulse, 'wave');
         } else hurtEnemy(e, r.dmg, (e.x - r.x) / (d || 1) * push, (e.y - r.y) / (d || 1) * push, 'wave');
-        if (state.trialPowers?.tide && !e.dead && (r.fishHits ?? 0) < 6) {
+        if (tide && (state.trial || e.kind !== 'boss') && !e.dead && (r.fishHits ?? 0) < (state.trial ? 6 : redesign.campaignTide.maxHits)) {
           r.fishHits = (r.fishHits ?? 0) + 1;
-          hurtEnemy(e, fishDamage() * 0.8, 0, 0, 'fish');
+          hurtEnemy(e, fishDamage() * (state.trial ? 0.8 : redesign.campaignTide.damageRatio), 0, 0, 'fish');
         }
       });
       if (!r.blast && state.chainBurst) {
@@ -991,7 +1018,7 @@ function createMeowRun({
     if (state.boostDrop && scene === 'play') {
       state.boostDrop.life -= dt;
       if (state.boostDrop.life <= 0) state.boostDrop = null;
-      else if (pullPickup(state.boostDrop, 60, dt)) {
+      else if (pullPickup(state.boostDrop, state.trial ? 60 : redesign.boost.eliteMagnet, dt)) {
         state.boostUntil = Math.max(state.boostUntil, state.t + redesign.boost.duration);
         state.boostDrop = null;
         sfx.gem();
@@ -1038,10 +1065,10 @@ function createMeowRun({
     }
     if (state.pendingLv > 0) { openCards(); return; }
     if (state.t < state.nextLevelAt || (!state.trial && state.bossSpawned)) return;
-    const formationAt = currentMission()?.formationAt;
+    const formationLead = currentMission()?.formationLead;
     if (state.trial && state.trialRewardAt && (state.formationEnemies === 0 || state.t >= state.trialRewardAt)) {
       state.trialRewardAt = 0;
-    } else if (formationAt && !state.formationOffered && (state.formationEnemies === 0 || state.t >= formationAt)) {
+    } else if (formationLead && !state.formationOffered && (state.formationEnemies === 0 || state.t >= bossArrival() - formationLead)) {
       state.formationOffered = true;
     } else return;
     state.nextLevelAt = state.t + gap;
@@ -1065,10 +1092,11 @@ function createMeowRun({
     rate *= chapterAt(state.chapter).spawn;
     if (mission) rate *= mission.rate;
     if (state.bossSpawned) rate *= mission ? 0.14 : 0.5;
+    const enemyLimit = campaignBossApproach()?.enemyLimit ?? redesign?.regularEnemyLimit ?? tune.enemy_cap;
     state.spawnAcc += rate * dt;
     while (state.spawnAcc >= 1) {
       state.spawnAcc--;
-      if (state.enemies.length < (redesign?.regularEnemyLimit ?? tune.enemy_cap)) {
+      if (state.enemies.length < enemyLimit) {
         const opening = mission && t < 16;
         spawnAround(pickKind(), opening ? 285 + rng() * 180 : offscreen() + rng() * 120, rng() * 6.283);
       }
@@ -1215,39 +1243,78 @@ function createMeowRun({
     state.waveIndex++;
     events.push({ type: 'wave', mode: wave.mode, count: wave.count, elite: Boolean(wave.elite) });
   }
-  /** The cake boss: walks after you, winds up and charges, and calls jellies around itself. */
+  /** Update the boss's movement, attacks and jelly summons. */
   function bossThink(e, dt) {
     const p = state.player, ai = e.ai, dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1;
     if (state.trial && state.t < ai.entryUntil) return;
-    const mission = currentMission(), secondPhase = mission && e.hp <= e.maxHp * 0.5;
+    const mission = currentMission();
     ai.t += dt; ai.summon += dt;
     if (state.trial) moveTrialBoss(e, dt, dx, dy, d);
+    else if (mission?.bossPattern) moveCampaignBoss(e, dt, dx, dy, d, mission.bossPattern);
     else if (ai.mode === 'walk') {
       e.x += dx / d * e.speed * dt; e.y += dy / d * e.speed * dt; e.face = dx > 0 ? 1 : -1;
-      if (ai.t >= chapterAt(state.chapter).dash * (secondPhase ? 0.78 : 1)) { ai.mode = 'wind'; ai.t = 0; ai.dx = dx / d; ai.dy = dy / d; }
+      if (ai.t >= chapterAt(state.chapter).dash) { ai.mode = 'wind'; ai.t = 0; ai.dx = dx / d; ai.dy = dy / d; }
     } else if (ai.mode === 'wind') {
       if (ai.t >= 0.8) { ai.mode = 'dash'; ai.t = 0; state.shake = Math.min(1, state.shake + 0.3); cue('boss', 80, 0.3, 'sawtooth', 0.25); }
     } else if (ai.mode === 'dash') {
       e.x += ai.dx * tune.boss_dash_speed * dt; e.y += ai.dy * tune.boss_dash_speed * dt;
-      if (ai.t >= 0.65) {
-        if (secondPhase && state.chapter === 4 && !ai.chained) {
-          ai.chained = true; ai.mode = 'wind'; ai.dx = dx / d; ai.dy = dy / d;
-          addBanner('第二次冲撞！向侧面躲开', 1);
-        } else {
-          ai.chained = false; ai.mode = mission ? 'rest' : 'walk';
-        }
-        ai.t = 0;
-      }
-    } else if (ai.mode === 'rest' && ai.t >= mission.rest) {
+      if (ai.t >= 0.65) { ai.mode = 'walk'; ai.t = 0; }
+    } else if (ai.mode === 'rest' && ai.t >= (mission?.rest ?? 1.2)) {
       ai.mode = 'walk'; ai.t = 0;
     }
     const bossCount = state.trial ? state.trialBossGroup.length : 1;
     if (ai.summon >= chapterAt(state.chapter).summon * (mission ? 1.4 : 1) * Math.sqrt(bossCount)) {
       ai.summon = 0;
-      const n = mission ? Math.min(Math.ceil(tune.boss_summon_count / (2 * bossCount)), (state.trial ? trial.enemyLimit : redesign.enemyLimit) - state.enemies.length)
+      const enemyLimit = state.trial ? trial.enemyLimit : (campaignBossApproach()?.enemyLimit ?? redesign?.enemyLimit);
+      const n = mission ? Math.min(Math.ceil(tune.boss_summon_count / (2 * bossCount)), enemyLimit - state.enemies.length)
         : tune.boss_summon_count;
       for (let i = 0; i < n; i++) { const a = i * 6.283 / n; state.enemies.push(makeEnemy('jelly', e.x + Math.cos(a) * 130, e.y + Math.sin(a) * 130)); }
       burst(e.x, e.y, KINDS.boss.colors, 20, 300);
+    }
+  }
+  function moveCampaignBoss(boss, dt, dx, dy, distance, pattern) {
+    const ai = boss.ai, frenzy = boss.hp <= boss.maxHp * 0.5;
+    if (ai.mode === 'walk') {
+      const speed = distance > 480 ? 380 : 155;
+      boss.x += dx / distance * speed * dt;
+      boss.y += dy / distance * speed * dt;
+      boss.face = dx > 0 ? 1 : -1;
+      const order = frenzy ? pattern.frenzy : pattern.opening;
+      const followUp = ai.frenzy === frenzy && frenzy && order[ai.attackIndex] === ai.lastAttack;
+      if (ai.t < (followUp ? 0.35 : pattern.pursue * (frenzy ? 0.68 : 1))) return;
+      if (ai.frenzy !== frenzy) {
+        ai.frenzy = frenzy;
+        ai.attackIndex = 0;
+        if (frenzy) addBanner('大魔王变招了！', 1.4);
+      }
+      for (let offset = 0; offset < order.length; offset++) {
+        const index = (ai.attackIndex + offset) % order.length, kind = order[index];
+        const spec = bossMoves[kind];
+        const reach = kind === 'charge' ? bossWarningLength() + boss.r
+          : kind === 'cake' ? 650 : kind === 'fan' ? spec.speed * spec.duration
+          : kind === 'syrup' ? spec.length + 95 : spec.radius + (kind === 'slam' ? 24 : 0);
+        if (distance > reach || (kind === 'syrup' && distance < 105)) continue;
+        ai.attackIndex = (index + 1) % order.length;
+        ai.lastAttack = kind;
+        if (kind === 'charge') {
+          ai.dx = dx / distance; ai.dy = dy / distance;
+          if (!dx && !dy) ai.dy = 1;
+          ai.mode = 'wind'; ai.t = 0; ai.dashHit = false;
+          events.push({ type: 'boss-attack', kind, boss: boss.id });
+        } else beginBossAttack(boss, kind, { ...spec, damage: Math.round(spec.damage * pattern.damage) });
+        return;
+      }
+    } else if (ai.mode === 'wind' && ai.t >= (frenzy ? 0.62 : 0.86)) {
+      ai.mode = 'dash'; ai.t = 0;
+      state.shake = Math.max(state.shake, 0.25);
+      bossAttackCue(80, 0.3, 'sawtooth', 0.25);
+    } else if (ai.mode === 'dash') {
+      const step = Math.max(0, Math.min(dt, bossDashTime() - (ai.t - dt)));
+      boss.x += ai.dx * bossDashSpeed() * step;
+      boss.y += ai.dy * bossDashSpeed() * step;
+      if (ai.t >= bossDashTime()) { ai.mode = 'rest'; ai.t = 0; }
+    } else if (ai.mode === 'rest' && ai.t >= pattern.rest) {
+      ai.mode = 'walk'; ai.t = 0;
     }
   }
   function moveTrialBoss(e, dt, dx, dy, distance) {
@@ -1269,13 +1336,13 @@ function createMeowRun({
     if (ai.mode === 'ready') {
       const attack = selectTrialAttack(e, distance);
       if (!attack) { ai.mode = 'walk'; ai.rushes = 0; return; }
-      if (attack !== 'charge') { beginTrialAttack(e, attack); return; }
+      if (attack !== 'charge') { beginBossAttack(e, attack); return; }
       ai.dx = dx / distance || 0; ai.dy = dy / distance || 0;
       if (!ai.dx && !ai.dy) ai.dy = 1;
       ai.mode = 'wind'; ai.t = 0;
     } else if (ai.mode === 'wind' && ai.t >= (frenzy ? spec.frenzyWarning : spec.warning)) {
       ai.mode = 'dash'; ai.t = 0; state.shake = Math.min(1, state.shake + 0.3);
-      trialAttackCue(80, 0.3, 'sawtooth', 0.25);
+      bossAttackCue(80, 0.3, 'sawtooth', 0.25);
     } else if (ai.mode === 'dash') {
       const step = Math.max(0, Math.min(dt, bossDashTime() - (ai.t - dt)));
       e.x += ai.dx * bossDashSpeed() * step; e.y += ai.dy * bossDashSpeed() * step;
@@ -1305,45 +1372,45 @@ function createMeowRun({
     e.x += forceX * damping * dt; e.y += forceY * damping * dt;
   }
   function selectTrialAttack(boss, distance) {
-    const ai = boss.ai, spec = trial.bossCombat, attacks = trial.bossAttacks;
+    const ai = boss.ai, spec = trial.bossCombat;
     const chargeReach = ai.role === 'melee' && !ai.rushes ? spec.meleeChargeReach : bossWarningLength() + boss.r;
     if (ai.rushes) return distance <= chargeReach ? 'charge' : null;
     const order = trialAttackOrders[ai.role];
     for (let i = 0; i < order.length; i++) {
       const index = (ai.attackIndex + i) % order.length, kind = order[index];
-      const reach = kind === 'charge' ? chargeReach : kind === 'slam' ? attacks.slam.radius + 30
-        : kind === 'ring' ? attacks.ring.radius : spec.rangedReach;
+      const reach = kind === 'charge' ? chargeReach : kind === 'slam' ? bossMoves.slam.radius + 30
+        : kind === 'ring' ? bossMoves.ring.radius : spec.rangedReach;
       if (distance > reach || (kind === 'syrup' && distance < 115)) continue;
       ai.attackIndex = (index + 1) % order.length;
       return kind;
     }
     return null;
   }
-  function beginTrialAttack(boss, kind) {
-    const spec = trial.bossAttacks[kind], p = state.player, ai = boss.ai;
+  function beginBossAttack(boss, kind, spec = bossMoves[kind]) {
+    const p = state.player, ai = boss.ai;
     const lead = Math.min(spec.lead ?? 0, 185 / (Math.hypot(p.vx, p.vy) || 1));
     const aimX = p.x + p.vx * lead, aimY = p.y + p.vy * lead;
     const angle = Math.atan2(aimY - boss.y, aimX - boss.x), fireAt = state.t + spec.warn;
     const x = kind === 'cake' ? aimX : boss.x;
     const y = kind === 'cake' ? aimY : boss.y;
-    state.trialAttacks.push({ boss, kind, x, y, angle, fireAt, endAt: fireAt + spec.duration, spent: false });
+    state.bossAttacks.push({ boss, kind, spec, x, y, angle, fireAt, endAt: fireAt + spec.duration, spent: false });
     ai.mode = 'special'; ai.t = 0;
-    events.push({ type: 'trial-attack', kind, boss: boss.id });
+    events.push({ type: state.trial ? 'trial-attack' : 'boss-attack', kind, boss: boss.id });
   }
-  function trialAttackCue(freq, duration, wave, volume) {
-    if (state.t < state.nextTrialSoundAt) return;
-    state.nextTrialSoundAt = state.t + 0.25;
+  function bossAttackCue(freq, duration, wave, volume) {
+    if (state.t < state.nextBossSoundAt) return;
+    state.nextBossSoundAt = state.t + 0.25;
     cue('boss', freq, duration, wave, volume);
   }
-  function updateTrialAttack(atk, dt) {
-    const spec = trial.bossAttacks[atk.kind];
+  function updateBossAttack(atk, dt) {
+    const { spec } = atk;
     const life = state.t - atk.fireAt;
     if (life < 0) return false;
     if (state.t >= atk.endAt) {
       atk.boss.ai.mode = 'rest'; atk.boss.ai.t = 0;
       return false;
     }
-    if (!atk.fired) { atk.fired = true; trialAttackCue(115, 0.16, 'sine', 0.13); }
+    if (!atk.fired) { atk.fired = true; bossAttackCue(115, 0.16, 'sine', 0.13); }
     if (atk.spent) return false;
     const p = state.player, dx = p.x - atk.x, dy = p.y - atk.y, radius = 20 * p.size;
     const distance = Math.hypot(dx, dy);
@@ -1495,7 +1562,7 @@ function createMeowRun({
     get state() { return state; },
     get saveStatus() { return saving ? 'saving' : saveError; },
     get hasNextChapter() { return !state.trial && state.chapter < maxChapter; },
-    reset, updatePlay, chapterAt, pickCard, toggleCardPin, canReroll, rerollCards, trialUnlocked, settleTrial, baseStat, shopCost, buy, updateMeta, retrySave, refreshMeta,
+    reset, updatePlay, chapterAt, pickCard, toggleCardPin, canReroll, rerollCards, trialUnlocked, campaignTideAvailable, settleTrial, baseStat, shopCost, buy, updateMeta, retrySave, refreshMeta,
     canOfferRevive, settlementAdGold, beginRewardedAd, continueRevivedRun, declineRevive,
   };
 }

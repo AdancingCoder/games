@@ -36,7 +36,11 @@
 - 版本提审的「游戏引擎」可用「输入其他引擎」填写 `原生 JavaScript + Canvas 2D`。
 - [x] 微信五关版 `1.0.0` 已于 2026-12-01 13:55 发布，版本管理已确认显示在线上版本。
 - [x] 2026-12-10 微信 `1.2.7` 已同步抖音 `1.2.7` 的五关、糖潮试炼、音效和本地存档逻辑。使用同一微信 AppID 由 CLI 上传，10:39 提交审核。后台显示 `1.2.7` 审核中，线上仍为 `1.0.0`。真机预览码在 `dist/wechat-release/meow-rush-wechat-v1.2.7-qr.png`。 [构建及回归记录](wechat-preview.md)
-- [ ] 微信 `1.2.7` 过审后发布，并通过正式入口核对新版和旧档读取。
+- [x] 微信 `1.2.7` 已于 2026-12-10 13:32 发布。2026-12-11 再次打开版本管理，确认线上版本为 `1.2.7`。
+- [x] 2026-12-11 已构建微信 `1.2.8` 候选包。包含首页与试炼入口调整、五关 Boss 招式和升级节奏、音效音量调节及电脑微信键鼠适配。42 项自动回归、H5 首页交互和微信手机及电脑模拟验证通过。真机复测待确认。
+- [x] 2026-12-11 微信 `1.2.8` 已于 12:35 上传，12:39:58 提交审核。真机预览码在 `dist/wechat-release/meow-rush-wechat-v1.2.8-qr.png`。
+- [x] 微信 `1.2.8` 已于 2026-12-11 15:07:12 正式发布，版本管理显示线上版本为 `1.2.8`。
+- [ ] 通过微信正式入口确认新版和旧档读取。
 - [ ] 用普通玩家账号扫描正式小程序码并完成一局。正式码已保存至 `dist/wechat-release/meow-rush-wechat-live-code.png`。后台按名称搜索仍显示「无法被搜索」，违规记录暂无数据，账号仍未认证。
 - [ ] 小游戏备案仍为「主管部门审核中」，继续跟进。后台的小程序备案入口提示先完成微信认证。 [微信小游戏备案指引](https://developers.weixin.qq.com/minigame/introduction/guide/nrjs.html)
 
@@ -77,7 +81,7 @@
 
 ## 上线顺序
 
-- 微信 `1.0.0` 已上线。抖音待软著、版本审核及备案条件满足后发布。 [微信接入指南](https://developers.weixin.qq.com/minigame/introduction/guide/) · [抖音版本提审](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/guide/minigame/examineguide) · [抖音 ICP 核准指引](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/guide/minigame/icp/icp-filings)
+- 微信线上为 `1.2.8`，本轮发布范围为微信。抖音待软著、版本审核及备案条件满足后发布。 [微信接入指南](https://developers.weixin.qq.com/minigame/introduction/guide/) · [抖音版本提审](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/guide/minigame/examineguide) · [抖音 ICP 核准指引](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/guide/minigame/icp/icp-filings)
 - 每个平台发布后，分别用普通玩家账号打开并完成一局。
 
 ## 提审文案草稿

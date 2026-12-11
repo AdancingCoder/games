@@ -4,7 +4,7 @@ function createMeowGame({
   CONFIG, CHAPTERS, field, createRun, ctx, createCanvas, createImage, createAudioContext, storage, clock,
   present = draw => draw(), spriteSource = name => 'assets/' + name + '.png', usePatterns = true,
   campaignOnly = false, touchOnly = false, showAssetStatus = false, fixedSeed, initialScene,
-  gameTitle = '喵喵冲冲冲', sidebar, redesign, soundPlayer, rewardedAds, viewport,
+  gameTitle = '喵喵冲冲冲', sidebar, redesign, soundPlayer, rewardedAds, viewport, desktop = false,
 }) {
   const { W, H, SPRITE_NAMES, paintGround, joystickInput, drawJoystick } = field;
   const view = viewport || { left: 0, top: 0, right: W, bottom: H, safeTop: 0, safeBottom: H };
@@ -13,6 +13,7 @@ function createMeowGame({
     rewardedAdReady: rewardedAds && (() => rewardedAds.ready),
   });
   const { tune, meta, KINDS, GEM, SHOP, events, reset, chapterAt, pickCard, baseStat, shopCost, buy, updateMeta, fishPositions, bossArrival, bootsBonus } = run;
+  const homeGround = (CHAPTERS.find(chapter => chapter.id === 'mint-meadow') ?? CHAPTERS[0]).ground;
   const STEP = 1 / 60;
   let particleDrawLimit = Infinity;
   const FONT = '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif';
@@ -105,8 +106,7 @@ function createMeowGame({
   }
 
   const groundTiles = new Map();
-  function drawGround(camX, camY) {
-    const pal = chapterAt(run.state.chapter).ground;
+  function drawGround(camX, camY, pal = chapterAt(run.state.chapter).ground) {
     let ground = groundTiles.get(pal);
     if (!ground) {
       const tile = paintGround(createCanvas(), pal);
@@ -271,6 +271,7 @@ function createMeowGame({
 
   let audio = null, audioUnavailable = !createAudioContext;
   let suspended = false;
+  const volumeScales = [0.35, 0.65, 1];
   function playEffect(name) {
     if (soundPlayer && !meta.muted && !suspended) soundPlayer.play(name);
   }
@@ -281,9 +282,9 @@ function createMeowGame({
         const ac = createAudioContext();
         if (!ac) { audioUnavailable = true; return; }
         const out = ac.createGain();
-        out.gain.value = meta.muted ? 0 : tune.volume;
         out.connect(ac.destination);
         audio = { ac, out };
+        syncVolume();
       }
       if (audio.ac.state === 'suspended' && audio.ac.resume) Promise.resolve(audio.ac.resume()).catch(() => {});
     } catch (err) {
@@ -296,7 +297,9 @@ function createMeowGame({
   }
   function syncVolume() {
     if (meta.muted) soundPlayer?.stop();
-    if (audio) audio.out.gain.value = meta.muted || adBusy ? 0 : tune.volume;
+    const level = meta.muted || adBusy ? 0 : volumeScales[meta.sfxLevel - 1];
+    soundPlayer?.setVolume?.(level);
+    if (audio) audio.out.gain.value = level * tune.volume;
   }
   function tone(freq, dur, type = 'square', vol = 0.3, delay = 0) {
     if (!audio || audioUnavailable || meta.muted || suspended) return;
@@ -319,6 +322,10 @@ function createMeowGame({
   }
 
   function cardInfo(id) {
+    if (id === 'tide' && !run.state.trial) {
+      return { name: '引潮鱼群', lv: '联动', desc: `冲击波把小怪拉向鱼圈\n每波追加最多 ${redesign.campaignTide.maxHits} 次鱼干伤害`,
+        icon: (x, y) => WEAPONS.fish.icon(x, y, 1.3), special: true };
+    }
     const trialCard = run.state.trial && redesign.trial.cards[id];
     if (trialCard) {
       const rank = run.state.trialPowers[id] || 0;
@@ -385,9 +392,9 @@ function createMeowGame({
       const angle = state.trialEntryAngle, dx = Math.cos(angle), dy = Math.sin(angle);
       drawDirection(sx(p.x - dx * 195), sy(p.y - dy * 195), angle + Math.PI, '#83ecbc', '撤离方向');
     }
-    if (state.trial) {
-      const layers = Math.sqrt(Math.max(1, state.trialAttacks.length / 2));
-      for (const attack of state.trialAttacks) drawTrialAttack(attack, sx, sy, layers);
+    if (state.bossAttacks.length) {
+      const layers = Math.sqrt(Math.max(1, state.bossAttacks.length / 2));
+      for (const attack of state.bossAttacks) drawBossAttack(attack, sx, sy, layers);
     }
     if (redesign && state.boss && !state.boss.dead) {
       const { x, y } = state.boss, bx = sx(x), by = sy(y);
@@ -431,11 +438,13 @@ function createMeowGame({
         ctx.save(); ctx.translate(sx(e.x), sy(e.y)); ctx.rotate(Math.atan2(e.ai.dy, e.ai.dx));
         const opacity = 0.18 + 0.25 * Math.sin(run.state.t * 30) ** 2;
         const layers = state.trial ? Math.max(1, state.trialBossGroup.length / 4) : 1;
-        const color = state.trial && e.hp <= e.maxHp * 0.5 ? '255,100,45' : '255,60,90';
+        const color = redesign && e.hp <= e.maxHp * 0.5 ? '255,100,45' : '255,60,90';
         ctx.fillStyle = `rgba(${color},${opacity / Math.sqrt(layers)})`; ctx.fillRect(0, -e.r, run.bossWarningLength(), e.r * 2); ctx.restore();
       }
       if (!inView(sx(e.x), sy(e.y), e.h)) continue;
-      if (redesign && e.kind === 'boss' && e.ai.mode === 'rest') text('可反击', sx(e.x), sy(e.y) - 135, 28, '#fff6af');
+      if (redesign && e.kind === 'boss' && e.ai.mode === 'rest') {
+        text(state.trial ? '可反击' : '反击 · 伤害 +25%', sx(e.x), sy(e.y) - 135, 28, '#fff6af');
+      }
       ctx.fillStyle = 'rgba(40,80,50,0.22)'; ctx.beginPath(); ctx.ellipse(sx(e.x), sy(e.y) + e.h * 0.42, e.r * 0.9, e.r * 0.3, 0, 0, 7); ctx.fill();
       if (e.elite) { ctx.beginPath(); ctx.arc(sx(e.x), sy(e.y), e.r + 10, 0, 7); ctx.lineWidth = 5; ctx.strokeStyle = `rgba(255,210,60,${0.5 + 0.4 * Math.sin(run.state.t * 8)})`; ctx.stroke(); }
       if (state.t < e.frostUntil) { ctx.beginPath(); ctx.ellipse(sx(e.x), sy(e.y) + e.h * 0.37, e.r, e.r * 0.38, 0, 0, 7); ctx.lineWidth = 4; ctx.strokeStyle = '#86ecff'; ctx.stroke(); }
@@ -517,8 +526,8 @@ function createMeowGame({
       drawJoystick(ctx, joy, radius, joystickInput(joy, radius, tune.joystick_deadzone, tune.joystick_curve));
     }
   }
-  function drawTrialAttack(atk, sx, sy, layers) {
-    const spec = redesign.trial.bossAttacks[atk.kind], life = run.state.t - atk.fireAt;
+  function drawBossAttack(atk, sx, sy, layers) {
+    const { spec } = atk, life = run.state.t - atk.fireAt;
     const warning = life < 0, x = sx(atk.x), y = sy(atk.y);
     ctx.save();
     ctx.globalAlpha = Math.max(0.56, 1 / layers);
@@ -576,22 +585,22 @@ function createMeowGame({
     ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#47312a'; ctx.stroke(); ctx.restore();
     text(label, x, y + 39, 24, '#fff');
   }
-  function drawCat(x, y, height, face = 1) {
+  function drawCat(x, y, height, face = 1, { skin, hat } = meta) {
     sprite('hero', x, y, height, face);
-    if (!meta.skin && !meta.hat) return;
+    if (!skin && !hat) return;
     ctx.save(); ctx.translate(x + height * 0.055 * face, y + height * 0.11); ctx.scale(height / 84 * face, height / 84);
-    if (meta.skin === 1) {
+    if (skin === 1) {
       roundRect(-12, -6, 26, 9, 3, '#75ddbc', '#245d54', 2);
       ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(18, 11); ctx.lineTo(7, 14); ctx.closePath();
       ctx.fillStyle = '#55c4a5'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#245d54'; ctx.stroke();
-    } else if (meta.skin === 2) {
+    } else if (skin === 2) {
       ctx.beginPath(); ctx.moveTo(-12, -5); ctx.quadraticCurveTo(0, 0, 13, -5); ctx.lineTo(17, 23);
       ctx.quadraticCurveTo(0, 30, -15, 23); ctx.closePath(); ctx.fillStyle = '#e5759a'; ctx.fill();
       ctx.lineWidth = 2; ctx.strokeStyle = '#813154'; ctx.stroke();
       roundRect(0, 2, 2.8, 21, 1.4, '#ffd3ab');
       roundRect(-10, 12, 6, 5, 2, '#ffc2d3', '#ac5274', 1);
     }
-    if (meta.hat) {
+    if (hat) {
       roundRect(-13, -51, 26, 15, 5, '#82553e', '#442820', 2.5);
       roundRect(-13, -43, 26, 5, 2, '#ecbb6c');
       roundRect(-20, -40, 40, 7, 3.5, '#9c6c4c', '#442820', 2.5);
@@ -621,8 +630,9 @@ function createMeowGame({
     }
     text(`击杀 ${run.state.kills}`, 22, 96, 26, '#fff', 'left');
     if (s.t < s.boostUntil) text(`疾攻 ${Math.ceil(s.boostUntil - s.t)} 秒`, W / 2, 139, 26, '#b7fbff');
-    if (run.scene === 'play' && s.trialAttacks?.length) {
-      const threats = [...new Set(s.trialAttacks.filter(attack => s.t < attack.fireAt).map(attack => redesign.trial.bossAttacks[attack.kind].name))];
+    if (run.scene === 'play' && s.bossSpawned) {
+      const threats = [...new Set(s.bossAttacks.filter(attack => s.t < attack.fireAt).map(attack => attack.spec.name))];
+      if (!s.trial && s.boss?.ai.mode === 'wind') threats.push('冲撞');
       if (threats.length) text(threats.slice(0, 2).join(' · '), W / 2, 170, 29, '#ffd0d5');
     }
     // Pause and mute buttons (top right), drawn.
@@ -665,25 +675,58 @@ function createMeowGame({
 
   // ---- Shared screens --------------------------------------------------------------------------
   function dim(a = 0.55) { ctx.fillStyle = `rgba(20,30,25,${a})`; ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top); }
-  function button(x, y, w, h, label, fill = '#ffcf4a', size = 36) { roundRect(x, y + 6, w, h, 22, '#b07a16'); roundRect(x, y, w, h, 22, fill, '#3a2418', 4); text(label, x + w / 2, y + h / 2, size, '#fff'); }
-  const TITLE_SETTINGS = { x: W - 152, y: 70, w: 112, h: 56 };
-  const TITLE_GUIDE = { x: 40, y: 144, w: 112, h: 56 };
-  const TRIAL_ENTRY = { x: 448, y: 1090, w: 208, h: 104 };
+  const UI = { paper: '#fff8e9', card: '#fffdf8', ink: '#352d37', muted: '#665e68', line: '#e8d5bf',
+    primary: '#a4385b', secondary: '#286859', quiet: '#eee4d6', disabled: '#746b77' };
+  const HOME = {
+    ink: '#214b37', muted: '#476754',
+    paper: { fill: '#fcfaf0', edge: '#bacfb8' },
+    mint: '#e5f2e5',
+    locked: { fill: '#eef4e8', edge: '#c2d3bd' },
+    action: { fill: '#307454', edge: '#286347', ink: '#fffaf0' },
+  };
+  const HOME_OUTFIT = { skin: 2, hat: 1 };
+  function button(x, y, w, h, label, fill = UI.primary, size = 36) {
+    roundRect(x, y, w, h, 19, fill, fill === UI.quiet ? UI.line : null, 2);
+    text(label, x + w / 2, y + h / 2, size, fill === UI.quiet ? UI.ink : '#fff', 'center', null);
+  }
+  function panel(x, y, w, h, label, size = 45) {
+    roundRect(x, y + 7, w, h, 28, 'rgba(40,32,43,0.18)');
+    roundRect(x, y, w, h, 28, UI.paper, UI.line, 2);
+    text(label, x + w / 2, y + 60, size, UI.ink, 'center', null);
+  }
+  const gameButton = ({ x, y, w, h }, label, fill, size) => button(x, y, w, h, label, fill, size);
+  function homeButton({ x, y, w, h }, label, surface, size) {
+    roundRect(x, y, w, h, 20, surface.fill, surface.edge, 2);
+    text(label, x + w / 2, y + h / 2, size, surface.ink ?? HOME.ink, 'center', null);
+  }
+  const TITLE_SETTINGS = { x: 530, y: 68, w: 134, h: 64 };
+  const TITLE_GUIDE = { x: 52, y: 1134, w: 194, h: 72 };
+  const TITLE_START = { x: 78, y: 847, w: 564, h: 86 };
+  const TRIAL_ENTRY = { x: 78, y: 949, w: 564, h: 150 };
+  const TRIAL_UNLOCK_HINT = '通关第 5 关「彩虹糖城堡」后解锁';
+  let trialHintUntil = 0;
+  const CHAPTER_PREV = { x: 68, y: 725, w: 90, h: 112 };
+  const CHAPTER_NEXT = { x: 562, y: 725, w: 90, h: 112 };
   const TRIAL_START = { x: 150, y: 768, w: 420, h: 95 };
   const TRIAL_BACK = { x: 220, y: 903, w: 280, h: 72 };
-  const TRIAL_SETTLE = { x: 220, y: 1000, w: 280, h: 76 };
-  const TITLE_SHOP = { x: 169, y: 144, w: 218, h: 56 };
-  const WARDROBE = { x: W - 152, y: 144, w: 112, h: 56 };
+  const TRIAL_SETTLE = { x: 220, y: 802, w: 280, h: 72 };
+  const TITLE_SHOP = { x: 263, y: 1134, w: 194, h: 72 };
+  const WARDROBE = { x: 474, y: 1134, w: 194, h: 72 };
   const OUTFIT_TAB_Y = 516;
   const OUTFIT_ROW = { x: 105, y: 610, w: 510, h: 78, gap: 92 };
   const outfits = redesign && [...redesign.cosmetics.skins, redesign.cosmetics.hat];
   let outfitsTab = 0;
-  const SIDEBAR_BUTTON = { x: 40, y: 70, w: 180, h: 56 };
+  const SIDEBAR_BUTTON = { x: 52, y: 68, w: 174, h: 64 };
   const SIDEBAR_REWARD = 20;
   const showSidebar = () => sidebar && sidebar.available && !meta.sidebarRewardClaimed;
-  const PAUSE_SETTINGS = { x: 235, y: 800, w: 250, h: 76 };
-  const PAUSE_GUIDE = { x: 235, y: 902, w: 250, h: 76 };
-  const SENSITIVITY = { x: 80, y: 598, buttonWidth: 104, gap: 10, h: 88 };
+  const PAUSE_CONTINUE = { x: 132, y: 594, w: 456, h: 88 };
+  const PAUSE_SETTINGS = { x: 132, y: 707, w: 218, h: 72 };
+  const PAUSE_GUIDE = { x: 370, y: 707, w: 218, h: 72 };
+  const SENSITIVITY = { x: 80, y: 464, buttonWidth: 104, gap: 10, h: 76 };
+  const VOLUME_LEVELS = ['轻', '标准', '响'];
+  const volumeRect = index => ({ x: 80 + 190 * index, y: 637, w: 180, h: 66 });
+  const SETTINGS_MUTE = { x: 80, y: 750, w: 560, h: 70 };
+  const SETTINGS_CLOSE = { x: 219, y: 887, w: 282, h: 78 };
   let settingsFrom = 'title';
   function openSettings(from) { settingsFrom = from; run.scene = 'settings'; }
   const GUIDE_TABS = ['单项技能', '组合进化', '永久强化'];
@@ -710,7 +753,7 @@ function createMeowGame({
   function drawSkillGuide() {
     Object.entries(SKILL_TIPS).forEach(([id, tip], index) => {
       const y = 335 + 115 * index, { name, icon } = WEAPONS[id], level = run.state.weapons[id];
-      roundRect(64, y, 592, 102, 19, '#fffdfa', '#ceb8a0', 2);
+      roundRect(64, y, 592, 102, 19, UI.card, UI.line, 2);
       icon(110, y + 51, 0.87);
       text(name, 163, y + 30, 28, '#56382d', 'left', null);
       text(tip, 163, y + 71, 21, '#6b4a3a', 'left', null);
@@ -731,14 +774,19 @@ function createMeowGame({
       { name: '冰霜猫爪', need: '穿透猫爪 ＋ 冲击波', tip: '爪击可让小怪短暂减速。',
         status: meta.completed < redesign.cards.frostUnlock ? `通关第 ${redesign.cards.frostUnlock} 关解锁联动卡` : run.state.frostClaw && guideFrom === 'pause' ? '本局联动已激活' : '装备两项后，留意升级卡' },
     ];
-    text('前两套达到条件后，在升级时选进化卡。', W / 2, 336, 24, '#624439', 'center', null);
+    if ((guideFrom === 'pause' && run.state.trial) || run.campaignTideAvailable(guideFrom === 'pause' ? run.state.chapter : meta.cur)) {
+      combos.push({ name: '引潮鱼群', need: '环绕鱼干 ＋ 冲击波', tip: '冲击波可把小怪拉向鱼干转圈的位置。',
+        status: guideFrom === 'pause' && (run.state.tide || run.state.trialPowers?.tide) ? '本局联动已激活' : '装备两项后，留意升级卡' });
+    }
+    const gap = combos.length > 4 ? 139 : 166;
+    text('前两套达到条件后，在升级时选进化卡。', W / 2, 328, 24, '#624439', 'center', null);
     combos.forEach(({ name, need, tip, status }, index) => {
-      const y = 365 + index * 166;
-      roundRect(64, y, 592, 152, 19, '#fffdfa', '#ceb8a0', 2);
-      text(name, 88, y + 27, 28, '#56382d', 'left', null);
-      text(need, 88, y + 63, 25, '#396d5d', 'left', null);
-      text(tip, 88, y + 99, 22, '#6b4a3a', 'left', null);
-      if (guideFrom === 'pause' || index >= 2) text(status, 88, y + 126, 19, '#487565', 'left', null);
+      const y = 355 + index * gap;
+      roundRect(64, y, 592, gap - 10, 19, UI.card, UI.line, 2);
+      text(name, 88, y + 25, 28, '#56382d', 'left', null);
+      text(need, 88, y + 55, 25, '#396d5d', 'left', null);
+      text(tip, 88, y + 84, 22, '#6b4a3a', 'left', null);
+      if (guideFrom === 'pause' || index >= 2) text(status, 88, y + 110, 19, '#487565', 'left', null);
     });
   }
 
@@ -747,13 +795,13 @@ function createMeowGame({
     text(inShop ? '花金币升级，下一局起生效。' : '可在标题页或结算时花金币升级。', W / 2, 348, 25, '#624439', 'center', null);
     SHOP.forEach((item, index) => {
       const y = STAT_ROW_Y + index * STAT_ROW_GAP, cost = shopCost(item.key);
-      roundRect(64, y, 592, 148, 19, '#fffdfa', '#ceb8a0', 2);
+      roundRect(64, y, 592, 148, 19, UI.card, UI.line, 2);
       text(item.statName, 88, y + 40, 30, '#56382d', 'left', null);
       text(`Lv ${meta[item.key]}`, 627, y + 40, 24, '#487565', 'right', null);
       text(statPreview(item), 88, y + 98, 27, '#396d5d', 'left', null);
       if (inShop) {
         const { x, y: buyY, w, h } = statBuyRect(index), affordable = meta.gold >= cost;
-        button(x, buyY, w, h, `${cost} 金币`, affordable ? '#e7aa2b' : '#a29b90', 23);
+        button(x, buyY, w, h, `${cost} 金币`, affordable ? UI.secondary : UI.quiet, 23);
       } else text(`${cost} 金币`, 627, y + 98, 25, '#82572c', 'right', null);
     });
     text(`当前金币 ${meta.gold} · 箭头左侧为当前基础值`, W / 2, 948, 23, '#624439', 'center', null);
@@ -789,34 +837,33 @@ function createMeowGame({
   }
 
   function drawEnd() {
-    drawPlay(); dim(0.62); const s = run.state;
-    text(s.trial ? `过 ${s.trialRounds} 轮 · 击败 ${s.trialBosses} 只大魔王` : `第 ${s.chapter + 1} 关 · ${chapterAt(s.chapter).name}`, W / 2, 140, 28, '#e6fff0');
-    text(s.won && !s.trial && !run.hasNextChapter ? '五关全部通关！' : s.gained, W / 2, 200, 50, s.won ? '#fff27a' : '#ffd1e3');
-    text(`坚持 ${mmss(s.t)} · 击杀 ${s.kills} · Lv ${s.player.lvl}`, W / 2, 280, 30, '#fff');
-    text(`${s.trial ? '本局共获' : '获得金币'} ${s.trial ? '' : '+'}${s.goldEarned}${s.trial ? ' 金币' : ''}`, W / 2, 340, 36, '#ffd84a');
-    text(`金币余额 ${meta.gold}`, W / 2, 396, 28, '#fff');
+    drawPlay(); dim(0.65); const s = run.state;
+    panel(42, 95, 636, 812, s.trial ? `过 ${s.trialRounds} 轮 · 击败 ${s.trialBosses} 只大魔王` : `第 ${s.chapter + 1} 关 · ${chapterAt(s.chapter).name}`, 28);
+    text(s.won && !s.trial && !run.hasNextChapter ? '主线全部通关！' : s.gained, W / 2, 219, 43, s.won ? UI.secondary : UI.primary, 'center', null);
+    text(`坚持 ${mmss(s.t)} · 击杀 ${s.kills} · Lv ${s.player.lvl}`, W / 2, 280, 30, UI.ink, 'center', null);
+    text(`${s.trial ? '本局共获' : '获得金币'} ${s.trial ? '' : '+'}${s.goldEarned}${s.trial ? ' 金币' : ''}`, W / 2, 340, 36, UI.secondary, 'center', null);
+    text(`金币余额 ${meta.gold}`, W / 2, 396, 28, UI.ink, 'center', null);
     if (redesign) {
       const mostUsed = Object.keys(s.damage).sort((a, b) => s.damage[b] - s.damage[a])[0];
-      if (mostUsed) text(`本局主力 · ${WEAPONS[mostUsed].name}`, W / 2, 435, 24, '#fff6af');
+      if (mostUsed) text(`本局主力 · ${WEAPONS[mostUsed].name}`, W / 2, 435, 24, UI.muted, 'center', null);
     }
-    text('永久强化（每局都生效）', W / 2, 470, 28, '#e6fff0');
+    text('永久强化（每局都生效）', W / 2, 474, 26, UI.ink, 'center', null);
     SHOP.forEach((it, i) => {
       const y = 510 + i * 130, cost = shopCost(it.key), ok = meta.gold >= cost;
-      roundRect(70, y, 580, 110, 20, ok ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.55)', '#3a2418', 4);
+      roundRect(70, y, 580, 110, 20, UI.card, UI.line, 2);
       text(`${i + 1}. ${it.name}  Lv${meta[it.key]}`, 100, y + 36, 30, '#3a2418', 'left', null);
       text(redesign ? `${it.statName}  ${statPreview(it)}` : it.desc(), 100, y + 76, 24, '#6b4a3a', 'left', null);
-      roundRect(480, y + 26, 150, 58, 16, ok ? '#ffcf4a' : '#c9c1b8', '#3a2418', 3);
-      text(`${cost} 金币`, 555, y + 56, 26, '#fff');
+      button(480, y + 26, 150, 58, `${cost} 金币`, ok ? UI.secondary : UI.quiet, 25);
     });
     ctx.globalAlpha = endReady() ? 1 : 0.45; // a second's guard: the tap that killed the boss never skips this screen
     const hasNext = s.won && run.hasNextChapter;
-    if (hasNext) { button(60, 940, 280, 110, '重玩本关', '#8fc7ff', 36); button(380, 940, 280, 110, '下一关 →', '#ff7aa8', 40); }
-    else button(160, 940, 400, 110, s.trial ? '再挑战试炼' : s.won ? '重玩本关' : '再来一局！', '#ff7aa8', 44);
-    if (campaignOnly) button(235, 1080, 250, 76, '返回选关', '#81917f', 32);
+    if (hasNext) { button(60, 940, 280, 110, '重玩本关', UI.quiet, 36); button(380, 940, 280, 110, '下一关 →', UI.primary, 40); }
+    else button(160, 940, 400, 110, s.trial ? '再挑战试炼' : s.won ? '重玩本关' : '再来一局！', UI.primary, 44);
+    if (campaignOnly) button(235, 1080, 250, 76, '返回选关', UI.quiet, 32);
     const gold = run.settlementAdGold();
     if (gold && !adBusy) {
       const { x, y, w, h } = SETTLEMENT_AD;
-      button(x, y, w, h, `看广告 · 额外 +${gold} 金币`, '#527e96', 30);
+      button(x, y, w, h, `看广告 · 额外 +${gold} 金币`, UI.secondary, 30);
       ctx.globalAlpha = 1;
       return;
     }
@@ -862,51 +909,104 @@ function createMeowGame({
         });
         const settings = TITLE_SETTINGS;
         if (inRect(t, settings.x, settings.y, settings.w, settings.h)) { openSettings('title'); return; }
-        if (redesign && inRect(t, TITLE_GUIDE.x, TITLE_GUIDE.y, TITLE_GUIDE.w, TITLE_GUIDE.h)) { openGuide('title'); return; }
+        if (redesign && tapIn(t, TITLE_GUIDE)) { openGuide('title', 0); return; }
         if (redesign && inRect(t, TITLE_SHOP.x, TITLE_SHOP.y, TITLE_SHOP.w, TITLE_SHOP.h)) { openGuide('title', 2); return; }
         if (redesign && inRect(t, WARDROBE.x, WARDROBE.y, WARDROBE.w, WARDROBE.h)) { run.scene = 'wardrobe'; return; }
         const entry = SIDEBAR_BUTTON;
         if (showSidebar() && inRect(t, entry.x, entry.y, entry.w, entry.h)) { run.scene = 'sidebar'; return; }
-        if (redesign && (pressed('KeyT') || inRect(t, TRIAL_ENTRY.x, TRIAL_ENTRY.y, TRIAL_ENTRY.w, TRIAL_ENTRY.h))) { run.scene = 'trial'; return; }
-        if (pressed('ArrowLeft') || inRect(t, 60, 1000, 110, 70)) return pick(-1);
-        if (pressed('ArrowRight') || inRect(t, 550, 1000, 110, 70)) return pick(1);
-        if ((pendingAssets === 0 || !showAssetStatus) && (pressed('Enter') || pressed('Space') || inRect(t, redesign ? 64 : 170, 1090, redesign ? 360 : 380, 104))) {
+        if (redesign && (pressed('KeyT') || tapIn(t, TRIAL_ENTRY))) {
+          if (run.trialUnlocked()) run.scene = 'trial';
+          else trialHintUntil = clock.now() + 4;
+          return;
+        }
+        if (pressed('ArrowLeft') || (redesign ? tapIn(t, CHAPTER_PREV) : inRect(t, 60, 1000, 110, 70))) return pick(-1);
+        if (pressed('ArrowRight') || (redesign ? tapIn(t, CHAPTER_NEXT) : inRect(t, 550, 1000, 110, 70))) return pick(1);
+        const start = redesign ? tapIn(t, TITLE_START) : inRect(t, 170, 1090, 380, 104);
+        if ((pendingAssets === 0 || !showAssetStatus) && (pressed('Enter') || pressed('Space') || start)) {
           reset(); run.scene = 'play'; playEffect('start');
         }
       },
       draw() {
-        drawGround(run.state.t * 30, run.state.t * 20); dim(0.25);
-        const settings = TITLE_SETTINGS;
-        button(settings.x, settings.y, settings.w, settings.h, '设置', '#81917f', 24);
+        drawGround(0, 0, homeGround);
+        const loading = showAssetStatus && pendingAssets > 0;
+        const can = d => meta.cur + d >= 0 && meta.cur + d <= meta.unlocked;
         if (redesign) {
-          button(WARDROBE.x, WARDROBE.y, WARDROBE.w, WARDROBE.h, '装扮', '#8b7cad', 24);
-          button(TITLE_GUIDE.x, TITLE_GUIDE.y, TITLE_GUIDE.w, TITLE_GUIDE.h, '玩法', '#4b907d', 24);
-          button(TITLE_SHOP.x, TITLE_SHOP.y, TITLE_SHOP.w, TITLE_SHOP.h, `强化 · ${meta.gold} 金币`, '#aa733e', 22);
+          const wash = ctx.createLinearGradient(0, view.top, 0, H);
+          wash.addColorStop(0, 'rgba(255,251,226,0.48)');
+          wash.addColorStop(0.48, 'rgba(249,251,225,0.18)');
+          wash.addColorStop(1, 'rgba(232,248,229,0.93)');
+          ctx.fillStyle = wash;
+          ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
+          homeButton(TITLE_SETTINGS, '设置', HOME.paper, 27);
+          if (showSidebar()) homeButton(SIDEBAR_BUTTON, '侧边栏奖励', HOME.paper, 25);
+          text(gameTitle, W / 2, 251, 79, HOME.ink, 'center', '#fff8df');
+          const halo = ctx.createLinearGradient(0, 319, 0, 628);
+          halo.addColorStop(0, 'rgba(255,250,219,0.88)');
+          halo.addColorStop(1, 'rgba(246,247,205,0.24)');
+          ctx.fillStyle = halo;
+          ctx.beginPath(); ctx.ellipse(W / 2, 474, 166, 155, 0, 0, Math.PI * 2); ctx.fill();
+          sprite('enemy_lollipop', 155, 466, 83, -1);
+          sprite('enemy_jelly', 133, 563, 85);
+          sprite('enemy_mint', 572, 558, 92, -1);
+          const previewOutfit = !meta.skin && !meta.hat;
+          drawCat(W / 2, 472, 292, 1, previewOutfit ? HOME_OUTFIT : meta);
+          if (previewOutfit) {
+            text('装扮预览 · 通关可解锁', W / 2, 638, 22, HOME.muted, 'center', '#edf7e2');
+          }
+          const controls = desktop && !touchOnly ? '方向键或 WASD 走位 · 鼠标可拖动' : touchOnly
+            ? '按住拖动走位 · 自动攻击' : '拖动或方向键走位 · 自动攻击';
+          text(controls, W / 2, 681, 25, HOME.ink, 'center', '#edf7e2');
+          roundRect(48, 721, 624, 403, 31, 'rgba(51,111,73,0.11)');
+          roundRect(48, 715, 624, 403, 31, HOME.paper.fill, HOME.paper.edge, 2);
+          text(`第 ${meta.cur + 1} 关${meta.cur < meta.completed ? ' · 已通关' : ''}`, W / 2, 753, 24, HOME.muted, 'center', null);
+          text(chapterAt(meta.cur).name, W / 2, 804, 43, HOME.ink, 'center', null);
+          for (const direction of [-1, 1]) {
+            const x = W / 2 + direction * 247, available = can(direction);
+            roundRect(x - 27, 758, 54, 54, 17, available ? HOME.mint : HOME.locked.fill);
+            text(direction < 0 ? '‹' : '›', x, 782, 47, available ? HOME.ink : '#91a493', 'center', null);
+          }
+          homeButton(TITLE_START, loading ? '素材加载中' : '开始闯关', loading ? HOME.locked : HOME.action, 42);
+          const trialUnlocked = run.trialUnlocked();
+          const { x, y, w, h } = TRIAL_ENTRY;
+          roundRect(x, y, w, h, 20, HOME.mint, HOME.paper.edge, 2);
+          const bossX = x + w - 77, bossY = y + h / 2;
+          ctx.save();
+          ctx.beginPath(); ctx.arc(bossX, bossY, 52, 0, Math.PI * 2);
+          ctx.fillStyle = HOME.paper.fill; ctx.fill(); ctx.clip();
+          sprite('boss_cake', bossX, bossY + 21, 152);
+          ctx.restore();
+          if (!trialUnlocked) {
+            const lockX = x + w - 34, lockY = y + h - 36;
+            ctx.beginPath(); ctx.arc(lockX, lockY, 17, 0, Math.PI * 2);
+            ctx.fillStyle = HOME.paper.fill; ctx.fill();
+            ctx.beginPath(); ctx.arc(lockX, lockY - 3, 5.5, Math.PI, Math.PI * 2);
+            ctx.strokeStyle = HOME.ink; ctx.lineWidth = 2.5; ctx.stroke();
+            roundRect(lockX - 8, lockY - 3, 16, 12, 3, HOME.ink);
+          }
+          const showHint = !trialUnlocked && clock.now() < trialHintUntil;
+          text(trialUnlocked ? '进入糖潮试炼 ›' : '糖潮试炼', x + 20, y + 49, 38, HOME.ink, 'left', null);
+          text(showHint ? TRIAL_UNLOCK_HINT : '选卡变巨猫 · Boss 每轮翻倍', x + 20, y + 101,
+            showHint ? 23 : 25, HOME.muted, 'left', null);
+          for (const [rect, label] of [[TITLE_GUIDE, '玩法'], [TITLE_SHOP, '强化'], [WARDROBE, '装扮']]) {
+            text(label, rect.x + rect.w / 2, rect.y + rect.h / 2, 28, HOME.ink, 'center', null);
+          }
+          ctx.fillStyle = HOME.paper.edge;
+          ctx.fillRect(254, 1154, 2, 32); ctx.fillRect(465, 1154, 2, 32);
+          if (showAssetStatus && failedAssets) text(`有 ${failedAssets} 个素材加载失败`, W / 2, 1242, 22, '#893348');
+          return;
         }
-        const entry = SIDEBAR_BUTTON;
-        if (showSidebar()) button(entry.x, entry.y, entry.w, entry.h, '侧边栏奖励', '#81917f', 24);
-        text(gameTitle, W / 2, redesign ? 270 : 250, 92, '#ffe25a');
-        text('Meow Rush', W / 2, redesign ? 350 : 340, 34, '#fff');
-        if (redesign) drawCat(W / 2, 560, 260);
-        else sprite('hero', W / 2, 560, 260, 1, false, 1, 1 + Math.sin(clock.now() * 3) * 0.02);
+        dim(0.25);
+        gameButton(TITLE_SETTINGS, '设置', UI.quiet, 24);
+        text(gameTitle, W / 2, 250, 92, '#ffe25a');
+        text('Meow Rush', W / 2, 340, 34, '#fff');
+        sprite('hero', W / 2, 560, 260, 1, false, 1, 1 + Math.sin(clock.now() * 3) * 0.02);
         ['enemy_jelly', 'enemy_lollipop', 'enemy_mint'].forEach((n, i) => sprite(n, 150 + i * 210, 790, 80));
         CONTROLS.forEach((c, i) => text(c, W / 2, 860 + i * 34, 22, '#fff'));
         text('第 ' + (meta.cur + 1) + ' 关 · ' + chapterAt(meta.cur).name, W / 2, 1035, 32, '#fff6c2');
-        if (redesign && meta.cur < meta.completed) text('已通关', W / 2, 1075, 20, '#ccffe1');
-        const can = d => meta.cur + d >= 0 && meta.cur + d <= meta.unlocked;
-        text('‹', 115, 1032, 64, can(-1) ? '#fff' : 'rgba(255,255,255,0.25)', 'center', can(-1) ? '#3a2418' : null);
-        text('›', 605, 1032, 64, can(1) ? '#fff' : 'rgba(255,255,255,0.25)', 'center', can(1) ? '#3a2418' : null);
-        const loading = showAssetStatus && pendingAssets > 0;
-        button(redesign ? 64 : 170, 1090, redesign ? 360 : 380, 104, loading ? '素材加载中' : '点击开始', loading ? '#a58b79' : '#ff7aa8', 42);
-        if (redesign) button(TRIAL_ENTRY.x, TRIAL_ENTRY.y, TRIAL_ENTRY.w, TRIAL_ENTRY.h, run.trialUnlocked() ? '糖潮试炼' : '试炼 · 未解锁', run.trialUnlocked() ? '#527e96' : '#77867b', 26);
-        const progress = campaignOnly ? `${meta.unlocked + 1} / ${CHAPTERS.length}` : `${meta.unlocked + 1}`;
-        const footer = redesign ? `已解锁 ${progress} 关` : `金币 ${meta.gold} · 已解锁 ${progress} 关`;
-        text(footer, W / 2, 1240, 24, '#e6fff0');
-        if (showAssetStatus) {
-          const loaded = SPRITE_NAMES.length - pendingAssets - failedAssets;
-          const detail = failedAssets ? ' · 加载失败 ' + failedAssets : '';
-          text('素材 ' + loaded + '/' + SPRITE_NAMES.length + detail, W / 2, 975, 24, failedAssets ? '#ffd1e3' : '#e6fff0');
-        }
+        text('‹', 115, 1032, 64, can(-1) ? '#fff' : 'rgba(255,255,255,0.25)');
+        text('›', 605, 1032, 64, can(1) ? '#fff' : 'rgba(255,255,255,0.25)');
+        button(170, 1090, 380, 104, loading ? '素材加载中' : '点击开始', loading ? UI.disabled : UI.primary, 42);
+        text(`金币 ${meta.gold} · 已解锁 ${meta.unlocked + 1} 关`, W / 2, 1240, 24, '#e6fff0');
       },
     },
     trial: {
@@ -920,15 +1020,15 @@ function createMeowGame({
       },
       draw() {
         scenes.title.draw(); dim(0.67);
-        roundRect(56, 285, 608, 730, 30, '#fff7e7', '#56382d');
-        text('糖潮试炼', W / 2, 372, 56, '#56382d', 'center', null);
+        panel(56, 285, 608, 730, '糖潮试炼');
         text('怪物持续出现，击杀和拾取都能升级', W / 2, 471, 27, '#56382d', 'center', null);
         text('每轮大魔王数量翻倍，继续刷新纪录', W / 2, 518, 26, '#6b4a3a', 'center', null);
+        text('选到「巨猫成长」，Boss 轮自动变大', W / 2, 566, 26, '#6b4a3a', 'center', null);
         if (meta.trialSurvival) text(`最长生存 ${mmss(meta.trialSurvival)}`, W / 2, 627, 28, '#396d5d', 'center', null);
         if (meta.trialSurvival) text(`最远 ${meta.trialRoundRecord || '—'} 轮 · 最多击败 ${meta.trialBossRecord} 王`, W / 2, 680, 26, '#396d5d', 'center', null);
         const unlocked = run.trialUnlocked(), loading = pendingAssets > 0 && showAssetStatus;
-        button(TRIAL_START.x, TRIAL_START.y, TRIAL_START.w, TRIAL_START.h, unlocked ? (loading ? '素材加载中' : '开始试炼') : '通关第五关后解锁', unlocked && !loading ? '#527e96' : '#77867b', 36);
-        button(TRIAL_BACK.x, TRIAL_BACK.y, TRIAL_BACK.w, TRIAL_BACK.h, '返回选关', '#81917f', 30);
+        button(TRIAL_START.x, TRIAL_START.y, TRIAL_START.w, TRIAL_START.h, unlocked ? (loading ? '素材加载中' : '开始试炼') : TRIAL_UNLOCK_HINT, unlocked && !loading ? UI.secondary : UI.disabled, 31);
+        button(TRIAL_BACK.x, TRIAL_BACK.y, TRIAL_BACK.w, TRIAL_BACK.h, '返回选关', UI.quiet, 30);
       },
     },
     wardrobe: {
@@ -950,8 +1050,7 @@ function createMeowGame({
       },
       draw() {
         scenes.title.draw(); dim(0.65);
-        roundRect(53, 230, 614, 950, 30, '#fff7e5', '#56382d');
-        text('橘猫装扮', W / 2, 296, 47, '#56382d', 'center', null);
+        panel(53, 230, 614, 950, '装扮');
         if (outfitsTab) {
           if (meta.effect) crystalStar(178, 404, 24, 0.16, tune.star_speed, 0);
           else starShape(178, 404, 24, 0.16, '#ffe25a');
@@ -965,8 +1064,8 @@ function createMeowGame({
           }
           ['星弹', '猫爪', '冲击波'].forEach((name, i) => text(name, 178 + i * 181, 473, 24, '#624439', 'center', null));
         } else drawCat(W / 2, 417, 148);
-        button(105, OUTFIT_TAB_Y, 246, 62, '外观', outfitsTab ? '#8f9c86' : '#4aa990', 29);
-        button(369, OUTFIT_TAB_Y, 246, 62, '攻击特效', outfitsTab ? '#aa73bd' : '#8f9c86', 29);
+        button(105, OUTFIT_TAB_Y, 246, 62, '外观', outfitsTab ? UI.quiet : UI.secondary, 29);
+        button(369, OUTFIT_TAB_Y, 246, 62, '攻击特效', outfitsTab ? UI.secondary : UI.quiet, 29);
         const choices = outfitsTab ? redesign.cosmetics.effects : outfits;
         choices.forEach(({ key, chapter, name }, index) => {
           const { x, y, w, h, gap } = OUTFIT_ROW, rowY = y + index * gap;
@@ -978,7 +1077,7 @@ function createMeowGame({
           text(label, x + w - 18, rowY + h / 2, 22, locked ? '#786b63' : '#326653', 'right', null);
         });
         if (!outfitsTab) text('服装单选，帽子可单独搭配', W / 2, 1003, 23, '#624439', 'center', null);
-        button(220, 1054, 280, 76, '返回选关', '#81917f', 30);
+        button(220, 1054, 280, 76, '返回选关', UI.quiet, 30);
       },
     },
     sidebar: {
@@ -1002,8 +1101,8 @@ function createMeowGame({
         text('首页侧边栏入口奖励', W / 2, 430, 42, '#fff27a');
         text(`首次复访可领取 ${SIDEBAR_REWARD} 金币`, W / 2, 500, 28, '#fff');
         text('从抖音首页侧边栏点击游戏返回', W / 2, 560, 26, '#fff');
-        button(160, 630, 400, 92, sidebar.eligible ? '领取奖励' : '去首页侧边栏', '#ff7aa8', 36);
-        button(220, 770, 280, 72, '返回', '#81917f', 30);
+        button(160, 630, 400, 92, sidebar.eligible ? '领取奖励' : '去首页侧边栏', UI.primary, 36);
+        button(220, 770, 280, 72, '返回', UI.quiet, 30);
       },
     },
     play: {
@@ -1044,8 +1143,8 @@ function createMeowGame({
         s.cards.forEach((id, i) => {
           const c = cardInfo(id), y = CARD.y0 + i * CARD.gap, on = i === s.sel;
           const pinned = s.pinnedCard === i, evolution = !canPin(id);
-          roundRect(CARD.x, y + 6, CARD.w, CARD.h, 26, '#b0742a');
-          roundRect(CARD.x, y, CARD.w, CARD.h, 26, evolution ? '#fff3c4' : c.special ? '#eaf8fa' : id === 'save-pick' ? '#eef1ff' : '#fffaf0', pinned ? '#478d79' : on && !touchOnly ? '#ff7aa8' : '#3a2418', (on && !touchOnly) || pinned ? 8 : 4);
+          roundRect(CARD.x, y + 6, CARD.w, CARD.h, 26, 'rgba(40,32,43,0.22)');
+          roundRect(CARD.x, y, CARD.w, CARD.h, 26, evolution ? '#fff3c4' : c.special ? '#eaf8fa' : id === 'save-pick' ? '#eef1ff' : UI.card, pinned ? UI.secondary : on && !touchOnly ? UI.primary : UI.line, (on && !touchOnly) || pinned ? 8 : 4);
           roundRect(CARD.x + 26, y + 40, 130, 130, 24, '#ffe9c7', '#3a2418', 3); c.icon(CARD.x + 91, y + (reroll ? 95 : 105));
           text(c.name, CARD.x + 182, y + 52, 36, '#3a2418', 'left', null);
           if (c.special) roundRect(CARD.x + CARD.w - 138, y + 32, 112, 40, 11, '#3e7781');
@@ -1058,7 +1157,7 @@ function createMeowGame({
           }
         });
         text(touchOnly ? (reroll ? '点卡生效 · 保留只用于换牌' : '点击卡片确认') : `${s.sel + 1} 号卡 · Enter 确认${reroll ? ' · F 保留 · R 换牌' : ''}`, W / 2, CARD.y0 + s.cards.length * CARD.gap + 10, 22, '#fff');
-        if (reroll) button(REROLL.x, REROLL.y, REROLL.w, REROLL.h, `免费换牌 · 剩 ${s.rerolls} 次`, '#527e96', 28);
+        if (reroll) button(REROLL.x, REROLL.y, REROLL.w, REROLL.h, `免费换牌 · 剩 ${s.rerolls} 次`, UI.secondary, 28);
         else if (redesign && s.rolled) text(`本轮已换牌 · 本局剩 ${s.rerolls} 次`, W / 2, 1173, 24, '#e6fff0');
       },
     },
@@ -1068,17 +1167,17 @@ function createMeowGame({
         if (run.state.trial && inRect(t, TRIAL_SETTLE.x, TRIAL_SETTLE.y, TRIAL_SETTLE.w, TRIAL_SETTLE.h)) { run.settleTrial(); return; }
         const settings = PAUSE_SETTINGS;
         if (inRect(t, settings.x, settings.y, settings.w, settings.h)) { openSettings('pause'); return; }
-        if (redesign && inRect(t, PAUSE_GUIDE.x, PAUSE_GUIDE.y, PAUSE_GUIDE.w, PAUSE_GUIDE.h)) { openGuide('pause'); return; }
-        if (pressed('KeyP') || pressed('Escape') || (t && !hudButtons(t))) run.scene = 'play';
+        if (redesign && tapIn(t, PAUSE_GUIDE)) { openGuide('pause', 0); return; }
+        if (pressed('KeyP') || pressed('Escape') || pressed('Enter') || tapIn(t, PAUSE_CONTINUE)) run.scene = 'play';
+        else if (t) hudButtons(t);
       },
       draw() {
-        scenes.play.draw(); dim(0.5);
-        text('暂停中', W / 2, H / 2 - 30, 64, '#fff');
-        text(redesign ? '点击空白处继续' : '点击屏幕继续', W / 2, H / 2 + 50, 30, '#e6fff0');
-        const settings = PAUSE_SETTINGS;
-        button(settings.x, settings.y, settings.w, settings.h, '设置', '#8fc7ff', 34);
-        if (redesign) button(PAUSE_GUIDE.x, PAUSE_GUIDE.y, PAUSE_GUIDE.w, PAUSE_GUIDE.h, '玩法', '#4b907d', 34);
-        if (run.state.trial) button(TRIAL_SETTLE.x, TRIAL_SETTLE.y, TRIAL_SETTLE.w, TRIAL_SETTLE.h, '结算并结束', '#527e96', 30);
+        scenes.play.draw(); dim(0.65);
+        panel(69, 441, 582, run.state.trial ? 469 : 391, '暂停');
+        gameButton(PAUSE_CONTINUE, '继续战斗', UI.primary, 36);
+        gameButton(PAUSE_SETTINGS, '设置', UI.quiet, 31);
+        if (redesign) gameButton(PAUSE_GUIDE, '玩法', UI.quiet, 31);
+        if (run.state.trial) gameButton(TRIAL_SETTLE, '结算并结束', UI.quiet, 28);
       },
     },
     guide: {
@@ -1100,23 +1199,32 @@ function createMeowGame({
         if (guideFrom === 'pause') drawPlay();
         else scenes.title.draw();
         dim(0.68);
-        roundRect(44, 114, 632, 1080, 29, '#fff7e7', '#56382d');
-        text('玩法', W / 2, 173, 48, '#56382d', 'center', null);
+        panel(44, 114, 632, 1080, guideTab === 2 ? '强化' : '玩法');
         GUIDE_TABS.forEach((label, index) => {
           const { x, y, w, h } = guideTabRect(index);
-          button(x, y, w, h, label, guideTab === index ? '#458a75' : '#8d9a87', 28);
+          button(x, y, w, h, label, guideTab === index ? UI.secondary : UI.quiet, 28);
         });
         if (guideTab === 0) drawSkillGuide();
         else if (guideTab === 1) drawComboGuide();
         else drawStatGuide();
         const close = GUIDE_CLOSE;
-        button(close.x, close.y, close.w, close.h, guideFrom === 'pause' ? '返回暂停' : '返回选关', '#81917f', 30);
+        button(close.x, close.y, close.w, close.h, guideFrom === 'pause' ? '返回暂停' : '返回选关', UI.quiet, 30);
       },
     },
     settings: {
       update() {
         const t = takeTap(), row = SENSITIVITY;
-        if (pressed('Escape') || pressed('Enter') || inRect(t, 220, 788, 280, 88)) { run.scene = settingsFrom; return; }
+        if (pressed('Escape') || pressed('Enter') || tapIn(t, SETTINGS_CLOSE)) { run.scene = settingsFrom; return; }
+        if (tapIn(t, SETTINGS_MUTE)) { setMuted(!meta.muted); return; }
+        const volume = VOLUME_LEVELS.findIndex((_, index) => tapIn(t, volumeRect(index)));
+        if (volume >= 0) {
+          updateMeta(progress => { progress.sfxLevel = volume + 1; progress.muted = 0; }, () => {
+            syncVolume();
+            if (soundPlayer) playEffect('gem');
+            else tone(620, 0.13, 'sine', 0.15);
+          });
+          return;
+        }
         if (pressed('ArrowLeft')) setSensitivity(meta.sensitivity - 1);
         if (pressed('ArrowRight')) setSensitivity(meta.sensitivity + 1);
         for (let level = 1; level <= 5; level++) {
@@ -1125,20 +1233,21 @@ function createMeowGame({
         }
       },
       draw() {
-        scenes[settingsFrom].draw(); dim(0.55);
-        roundRect(48, 425, 624, 480, 32, '#fff8e8', '#3a2418', 5);
-        text('摇杆灵敏度', W / 2, 490, 48, '#3a2418', 'center', null);
-        text('灵敏度越低，需要拖得越远', W / 2, 548, 26, '#6b4a3a', 'center', null);
+        if (settingsFrom === 'pause') drawPlay(); else scenes.title.draw();
+        dim(0.65);
+        panel(48, 260, 624, 755, '设置');
+        text('摇杆灵敏度', 80, 397, 31, UI.ink, 'left', null);
+        text('档位越低，拖得越远才会全速移动', 80, 433, 23, UI.muted, 'left', null);
         const row = SENSITIVITY;
         for (let level = 1; level <= 5; level++) {
           const x = row.x + (level - 1) * (row.buttonWidth + row.gap);
           const active = level === meta.sensitivity;
-          roundRect(x, row.y, row.buttonWidth, row.h, 17, active ? '#ffcf4a' : '#ffeac8', '#3a2418', active ? 6 : 3);
-          text(String(level), x + row.buttonWidth / 2, row.y + row.h / 2, 39, '#3a2418', 'center', null);
+          button(x, row.y, row.buttonWidth, row.h, String(level), active ? UI.secondary : UI.quiet, 32);
         }
-        text('精细', row.x, 724, 25, '#6b4a3a', 'left', null);
-        text('灵敏', W - row.x, 724, 25, '#6b4a3a', 'right', null);
-        button(220, 788, 280, 88, '返回', '#ff7aa8', 38);
+        text('音效音量', 80, 593, 31, UI.ink, 'left', null);
+        VOLUME_LEVELS.forEach((label, index) => gameButton(volumeRect(index), label, index + 1 === meta.sfxLevel && !meta.muted ? UI.secondary : UI.quiet, 29));
+        gameButton(SETTINGS_MUTE, meta.muted ? '静音 · 已开启' : '静音 · 已关闭', meta.muted ? UI.secondary : UI.quiet, 29);
+        gameButton(SETTINGS_CLOSE, '返回', UI.quiet, 31);
       },
     },
     revive: {
@@ -1153,20 +1262,19 @@ function createMeowGame({
       },
       draw() {
         drawPlay(); dim(0.62);
-        roundRect(48, 406, 624, 448, 30, '#fff7e4', '#583d30', 4);
         const { revived, trial } = run.state;
+        panel(48, 430, 624, 424, revived ? '复活成功' : '继续这一局？');
         const rules = trial ? redesign.rewardedAds.trialRevive : redesign.rewardedAds.chapterRevive;
         const available = run.canOfferRevive();
         const detail = revived ? '保护时间从继续战斗时开始'
           : noticeFor('revive') || (available ? `恢复 ${Math.round(rules.health * 100)}% 生命，保护 ${rules.protection} 秒` : '广告暂不可用，可直接结算');
-        text(revived ? '复活成功' : '继续这一局？', W / 2, 490, 46, '#583d30', 'center', null);
         text(detail, W / 2, 562, 28, '#694b38', 'center', null);
         const ad = REVIVE_AD, decline = REVIVE_DECLINE;
         ctx.globalAlpha = endReady() ? 1 : 0.45;
         if (revived || (!adBusy && available)) {
-          button(ad.x, ad.y, ad.w, ad.h, revived ? '继续战斗' : '看广告 · 复活一次', '#527e96', 36);
+          button(ad.x, ad.y, ad.w, ad.h, revived ? '继续战斗' : '看广告 · 复活一次', UI.secondary, 36);
         }
-        if (!revived && !adBusy) button(decline.x, decline.y, decline.w, decline.h, '直接结算', '#81917f', 34);
+        if (!revived && !adBusy) button(decline.x, decline.y, decline.w, decline.h, '直接结算', UI.quiet, 34);
         ctx.globalAlpha = 1;
       },
     },
@@ -1219,14 +1327,13 @@ function createMeowGame({
       if (!run.saveStatus) return;
       const r = SAVE_RETRY;
       dim(0.65);
-      roundRect(50, 466, 620, 348, 28, '#fff7e4', '#583d30', 4);
       const status = run.saveStatus;
-      text(status === 'saving' ? '正在保存' : status === 'read' ? '暂时无法读取存档' : '进度还没保存成功', W / 2, 540, 42, '#583d30', 'center', null);
+      panel(50, 480, 620, 334, status === 'saving' ? '正在保存' : status === 'read' ? '暂时无法读取存档' : '进度还没保存成功', 42);
       if (status !== 'saving') {
         text('点重试后继续', W / 2, 628, 27, '#694b38', 'center', null);
         const retryReward = adNotice?.state === run.state && run.state.adShown
           && (run.scene === 'revive' ? !run.state.revived : adNotice.placement === 'settlement' && !run.state.adGold);
-        button(r.x, r.y, r.w, r.h, retryReward ? '重试到账' : '重试', '#577b6c', 33);
+        button(r.x, r.y, r.w, r.h, retryReward ? '重试到账' : '重试', UI.secondary, 33);
       }
     });
   }
@@ -1245,6 +1352,7 @@ function createMeowGame({
     drawFrame();
   }
 
+  syncVolume();
   loadSprites();
 
   return {
@@ -1260,7 +1368,7 @@ function createMeowGame({
     },
     keyDown(code, repeat) {
       startAudio();
-      if (!repeat) { down.add(code); hit.add(code); }
+      if (!repeat && !down.has(code)) { down.add(code); hit.add(code); }
     },
     keyUp(code) { down.delete(code); },
     setParticleDrawLimit(limit) { particleDrawLimit = limit; },

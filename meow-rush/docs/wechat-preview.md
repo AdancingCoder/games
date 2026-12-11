@@ -39,7 +39,7 @@ node tools/build-wechat.cjs
 
 ```powershell
 cli.bat preview --project (Resolve-Path dist/wechat).Path --qr-format image --qr-output "$env:TEMP\meow-rush-wechat-preview.png"
-cli.bat upload --project (Resolve-Path dist/wechat).Path --version 1.2.7 --desc "同步五关改版和糖潮试炼"
+cli.bat upload --project (Resolve-Path dist/wechat).Path --version 1.2.8 --desc "优化首页与糖潮试炼入口，调整五关大魔王和升级节奏"
 ```
 
 上传后在微信公众平台的「版本管理」找到开发版本，提交审核。审核通过后可在同一页发布。
@@ -54,6 +54,13 @@ node --test tests/run.test.cjs tests/wechat-ads.test.cjs
 ```
 
 真机检查主线结算加奖、主线阵亡和试炼首轮 Boss 后的阵亡。分别测试完整观看、提前关闭和直接结算。复活后点「继续战斗」，检查保护时间、Boss 当前血量、试炼记录与已到账金币。 [广告接入设计](../design/wechat-ads-plan.md)
+
+## 界面、音效和电脑微信
+
+- 首页把章节、开始闯关和糖潮试炼放在主区，玩法、强化、装扮放在底部。暂停、设置、强化、装扮、试炼和结算共用面板及按钮样式。设置可调摇杆灵敏度、音效音量或静音，重新进入后读取本机设置。
+- 音效支持轻、标准、响三档。战斗和升级等八段音效用 `python tools/asset-pipeline/make-sfx.py` 原创合成，需要 FFmpeg。开局和通关的两段猫叫沿用已记录的 CC0 素材。 [音效来源](../prototypes/meow-rush/assets/provenance.yaml)
+- 在电脑微信中先点击游戏窗口，再用方向键或 WASD 走位。支持鼠标拖动及点击，数字键 1–3 选卡，P 或 Esc 暂停。验证宽窗中战场保持竖屏、松开鼠标立即停手、切到其他窗口后返回无需重新按键释放。
+- 微信启动时开启右上角的系统转发菜单，默认用游戏名称和当前游戏截图。手机与电脑分别用普通账号尝试转发，并从收到的卡片打开游戏，确认账号分享能力也已可用。 [转发菜单 API](https://developers.weixin.qq.com/minigame/dev/api/share/wx.showShareMenu.html) · [PC 键盘 API](https://developers.weixin.qq.com/minigame/dev/api/device/keyboard/wx.onKeyDown.html)
 
 ## H5 回归入口
 
@@ -70,5 +77,6 @@ python -m http.server 8000 --bind 0.0.0.0 --directory prototypes/meow-rush
 - H5 和用 `wx` API 模拟运行的微信构建包通过浏览器回归。固定种子用手动步进覆盖移速、Boss、胜负结算、重开和重新进入后读取强化。H5 另验证了进入下一关，微信另验证了额外触点、触控取消和切后台暂停。
 - 五关版已生成微信真机预览码。使用模拟平台 API 和固定种子确认了五关解锁、第五关结算、返回选关及旧存档读取。2026-11-27 用户确认五关版微信真机测试通过。
 - 2026-12-10 微信 `1.2.7` 已通过 CLI 编译、生成真机预览码并上传。两端构建包的 24 个共享文件哈希一致，32 项自动回归通过，两端构建包均通过模拟触控、旧档迁移、第五关结算和音效调用验证。
+- 2026-12-11 微信 `1.2.8` 已通过 CLI 编译、上传并生成真机预览码。上传与预览包均为 781,283 字节。42 项自动回归、H5 首页交互和微信手机及电脑模拟验证通过。公众平台 12:39:58 提交审核，15:07:12 正式发布。
 
 微信项目配置和竖屏入口可参考 [微信小游戏官方示例](https://github.com/wechat-miniprogram/minigame-demo)。

@@ -2,11 +2,12 @@
 
 const PRIORITY = { start: 2, pop: 0, gem: 1, hurt: 2, upgrade: 3, burst: 1, boss: 3, wave: 1, claw: 1, clear: 4 };
 // Leave a short gap after common combat sounds so large waves stay quiet enough.
-const PLAY_WINDOW_MS = { start: 745, pop: 240, gem: 205, hurt: 600, upgrade: 485, burst: 255, boss: 490, wave: 235, claw: 175, clear: 660 };
+const PLAY_WINDOW_MS = { start: 745, pop: 440, gem: 320, hurt: 540, upgrade: 485, burst: 330, boss: 520, wave: 360, claw: 270, clear: 660 };
+const GAIN = { start: 0.76, pop: 0.32, gem: 0.52, hurt: 0.64, upgrade: 0.8, burst: 0.5, boss: 0.82, wave: 0.48, claw: 0.46, clear: 0.85 };
 
 module.exports = function createSoundPlayer(api) {
   if (typeof api.createInnerAudioContext !== 'function') return undefined;
-  let context, current, busyUntil = 0;
+  let context, current, busyUntil = 0, volume = 1;
 
   function stop() {
     if (context && current && context.paused !== true) {
@@ -18,6 +19,10 @@ module.exports = function createSoundPlayer(api) {
 
   return {
     stop,
+    setVolume(value) {
+      volume = value;
+      if (context && current) context.volume = volume * GAIN[current];
+    },
     play(name) {
       const now = Date.now();
       if (now < busyUntil && PRIORITY[name] <= PRIORITY[current]) return;
@@ -32,6 +37,7 @@ module.exports = function createSoundPlayer(api) {
         }
         if (current) stop();
         context.src = 'assets/audio/' + name + '.mp3';
+        context.volume = volume * GAIN[name];
         current = name;
         busyUntil = now + PLAY_WINDOW_MS[name];
         context.play();

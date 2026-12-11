@@ -449,7 +449,7 @@ test('trial starts with an active horde and only advances after clearing a full 
   game.updatePlay(STEP, idle);
   assert.equal(melee.ai.mode, 'wind');
   assert.equal(ranged.ai.mode, 'special');
-  assert.equal(s.trialAttacks[0].kind, 'cake');
+  assert.equal(s.bossAttacks[0].kind, 'cake');
   for (const boss of [...s.trialBossGroup]) {
     fireTestShot(game, boss.x, boss.y);
     game.updatePlay(STEP, idle);
@@ -458,7 +458,7 @@ test('trial starts with an active horde and only advances after clearing a full 
   }
   assert.equal(s.trialBosses, 3);
   assert.equal(s.trialRounds, 2);
-  assert.equal(s.trialAttacks.length, 0);
+  assert.equal(s.bossAttacks.length, 0);
   const secondCheckpoint = start({}, options).meta;
   assert(secondCheckpoint.gold > firstCheckpoint.gold);
   assert.equal(secondCheckpoint.trialBossRecord, 3);
@@ -685,18 +685,18 @@ test('all five trial boss attacks warn first and damage only inside their own ar
   for (const [index, kind, range] of scenarios) {
     const game = setup(index, range);
     const s = game.state, hp = s.player.hp;
-    assert.equal(s.trialAttacks[0].kind, kind);
-    assert(s.trialAttacks[0].fireAt > s.t);
+    assert.equal(s.bossAttacks[0].kind, kind);
+    assert(s.bossAttacks[0].fireAt > s.t);
     assert.equal(s.player.hp, hp);
-    while (s.trialAttacks.length) game.updatePlay(STEP, idle);
-    assert.equal(s.player.hp, hp - redesign.trial.bossAttacks[kind].damage);
+    while (s.bossAttacks.length) game.updatePlay(STEP, idle);
+    assert.equal(s.player.hp, hp - redesign.bossAttacks[kind].damage);
     assert.equal(s.boss.ai.mode, 'rest');
 
     const dodge = setup(index, range);
     const dodged = dodge.state;
     if (kind === 'ring') { dodged.player.x = 0; dodged.player.y = range; }
     else dodged.player.y = 500;
-    while (dodged.trialAttacks.length) dodge.updatePlay(STEP, idle);
+    while (dodged.bossAttacks.length) dodge.updatePlay(STEP, idle);
     assert.equal(dodged.player.hp, dodged.player.maxHp);
   }
 });
@@ -718,13 +718,13 @@ test('ranged bosses close large gaps and lock in a predicted cake landing spot',
   Object.assign(boss.ai, { mode: 'ready', entryUntil: 0 });
   game.updatePlay(STEP, idle);
   assert.equal(boss.ai.mode, 'walk');
-  assert.equal(s.trialAttacks.length, 0);
+  assert.equal(s.bossAttacks.length, 0);
   game.updatePlay(STEP, idle);
   assert(boss.x > -650);
   boss.x = -330;
   boss.ai.mode = 'ready';
   game.updatePlay(STEP, { x: 1, y: 0 });
-  const cast = s.trialAttacks[0];
+  const cast = s.bossAttacks[0];
   assert.equal(cast.boss, boss);
   assert(cast.x > s.player.x + 50);
   const target = cast.x;
@@ -791,29 +791,133 @@ test('redesigned stars keep their central long-range shot when the meteor volley
   assert(state.shots.every(shot => !shot.followsPlayer));
 });
 
-test('the final chapter offers one formation card without spending experience', () => {
+test('chapters three through five each offer one formation card without spending experience', () => {
+  for (const [cur, t] of [[2, 97], [3, 107], [4, 125]]) {
+    const game = start({}, {
+      redesign: REDESIGN, campaignOnly: true,
+      storage: { read: () => JSON.stringify({ unlocked: cur, cur }), write() {} },
+    });
+    const { state } = game;
+    state.t = t;
+    state.player.lvl = 6;
+    state.player.xp = 3;
+    state.weapons = { star: 4, boots: 1 };
+    game.updatePlay(STEP, idle);
+    assert.equal(game.scene, 'levelup');
+    assert.equal(state.formationChoice, true);
+    assert.equal(state.cards[0], 'meteor');
+    game.pickCard(0);
+    assert.equal(state.player.lvl, 6);
+    assert.equal(state.player.xp, 3);
+    assert.equal(state.pendingLv, 0);
+    assert.equal(state.evolved, true);
+    state.t += 5;
+    game.updatePlay(STEP, idle);
+    assert.equal(game.scene, 'play');
+    assert.equal(game.events.filter(event => event.type === 'formation').length, 1);
+  }
+});
+
+test('a later campaign chapter leaves the trial gate and trial map at Rainbow Castle', () => {
+  const chapters = [...CHAPTERS, { ...CHAPTERS[0], id: 'bonus-stage' }];
+  let completed = 4;
   const game = start({}, {
-    redesign: REDESIGN, campaignOnly: true,
-    storage: { read: () => '{"unlocked":4,"cur":4}', write() {} },
+    CHAPTERS: chapters, redesign: REDESIGN, campaignOnly: true,
+    storage: { read: () => JSON.stringify({ cur: 4, unlocked: 4, completed }), write() {} },
   });
-  const { state } = game;
-  state.t = 125;
-  state.player.lvl = 6;
-  state.player.xp = 3;
-  state.weapons = { star: 4, boots: 1 };
-  game.updatePlay(STEP, idle);
-  assert.equal(game.scene, 'levelup');
-  assert.equal(state.formationChoice, true);
-  assert.equal(state.cards[0], 'meteor');
-  game.pickCard(0);
-  assert.equal(state.player.lvl, 6);
-  assert.equal(state.player.xp, 3);
-  assert.equal(state.pendingLv, 0);
-  assert.equal(state.evolved, true);
-  state.t = 130;
-  game.updatePlay(STEP, idle);
-  assert.equal(game.scene, 'play');
-  assert.equal(game.events.filter(event => event.type === 'formation').length, 1);
+  game.reset('trial');
+  assert.equal(game.state.trial, false);
+  completed++;
+  game.refreshMeta();
+  game.reset('trial');
+  assert.equal(game.meta.unlocked, 5);
+  assert.equal(game.trialUnlocked(), true);
+  assert.equal(chapters[game.state.chapter].id, REDESIGN.trial.chapterId);
+});
+
+test('each campaign boss opens with a distinct attack that warns before it hits', () => {
+  for (const [cur, kind] of ['charge', 'cake', 'fan', 'syrup', 'ring'].entries()) {
+    const mission = REDESIGN.chapters[cur];
+    const game = start({}, {
+      redesign: REDESIGN, campaignOnly: true,
+      storage: { read: () => JSON.stringify({ unlocked: cur, cur }), write() {} },
+    });
+    const { state } = game;
+    state.t = game.bossArrival();
+    state.opened = true;
+    state.waveIndex = mission.waves.length;
+    state.timers.star = 999;
+    game.updatePlay(STEP, idle);
+    const { boss, player } = state;
+    boss.x = -225;
+    boss.y = 0;
+    boss.ai.t = mission.bossPattern.pursue;
+    game.updatePlay(STEP, idle);
+    assert.equal(game.events.find(event => event.type === 'boss-attack')?.kind, kind);
+    assert.equal(player.hp, player.maxHp);
+    assert.equal(boss.ai.mode, kind === 'charge' ? 'wind' : 'special');
+    for (let i = 0; i < 180 && boss.ai.mode !== 'rest'; i++) game.updatePlay(STEP, idle);
+    const baseDamage = kind === 'charge' ? 48 : REDESIGN.bossAttacks[kind].damage;
+    assert.equal(player.hp, player.maxHp - Math.round(baseDamage * mission.bossPattern.damage), kind);
+    assert.equal(boss.ai.mode, 'rest');
+    const hp = boss.hp;
+    state.shots.push({ x: boss.x, y: boss.y, vx: 0, vy: 0, dmg: 100, pierce: 0, life: 1, hit: new Set(), size: 10, rot: 0 });
+    game.updatePlay(STEP, idle);
+    assert.equal(boss.hp, hp - 125);
+  }
+});
+
+test('the first two chapters reward only one elite boost per run', () => {
+  for (const cur of [0, 1]) {
+    const mission = REDESIGN.chapters[cur];
+    const game = start({}, {
+      redesign: REDESIGN, campaignOnly: true,
+      storage: { read: () => JSON.stringify({ unlocked: cur, cur }), write() {} },
+    });
+    const { state } = game;
+    state.opened = true;
+    state.waveIndex = mission.waves.findIndex(wave => wave.elite);
+    state.t = mission.waves[state.waveIndex].at;
+    game.updatePlay(STEP, idle);
+    state.t = state.forecast.ends;
+    game.updatePlay(STEP, idle);
+    for (const elite of state.enemies) {
+      elite.x = state.player.x + 110;
+      elite.y = state.player.y;
+      elite.speed = 0;
+    }
+    assert.equal(state.enemies.length, 2);
+    fireTestShot(game, state.enemies[0].x);
+    game.updatePlay(STEP, idle);
+    assert.equal(game.events.filter(event => event.type === 'boost-drop').length, 1);
+    for (let i = 0; i < 60 && state.boostDrop; i++) game.updatePlay(STEP, idle);
+    assert(state.boostUntil > state.t);
+    fireTestShot(game, state.enemies[0].x);
+    game.updatePlay(STEP, idle);
+    assert.equal(game.events.filter(event => event.type === 'boost-drop').length, 1);
+  }
+});
+
+test('fish and wave guarantee a campaign tide card from chapter three onward', () => {
+  for (const cur of [1, 2, 3, 4]) {
+    const game = start({}, {
+      redesign: REDESIGN, campaignOnly: true,
+      storage: { read: () => JSON.stringify({ unlocked: cur, cur }), write() {} },
+    });
+    const { state } = game;
+    state.weapons = { star: 1, fish: 1, wave: 1 };
+    state.player.lvl = REDESIGN.campaignTide.level - 1;
+    state.player.xp = state.player.need;
+    game.updatePlay(STEP, idle);
+    assert.equal(game.scene, 'levelup');
+    const tide = state.cards.indexOf('tide');
+    assert.equal(tide >= 0, cur >= 2);
+    if (tide >= 0) {
+      game.pickCard(tide);
+      assert.equal(state.tide, true);
+      assert.equal(state.trial, false);
+    }
+  }
 });
 
 test('a shockwave triggers a linked yarn bomb once at its marked radius', () => {

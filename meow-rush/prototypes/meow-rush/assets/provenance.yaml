@@ -69,11 +69,9 @@
   licence: {id: CC0-1.0}
   tool: "FFmpeg 截取 0.32–1.02 秒，滤波、淡入淡出及响度平衡"
   ships: true
-- path: audio/hurt.mp3
-  origin: licensed
-  source: {vendor: "Kerzoven", product: "Cat Purr & Meow / cat_mewfood.wav", url: "https://opengameart.org/content/cat-purr-meow"}
-  licence: {id: CC0-1.0}
-  tool: "FFmpeg 截取 0.53–0.85 秒，滤波、淡入淡出及响度平衡"
+- path: "audio/{pop,gem,hurt,upgrade,burst,boss,wave,claw}.mp3"
+  origin: code
+  tool: "tools/asset-pipeline/make-sfx.py 用正弦波、滑音与音量包络原创合成，FFmpeg 编码"
   ships: true
 - path: audio/clear.mp3
   origin: licensed

@@ -12,8 +12,10 @@ const RENDER_LEVELS = [
 ];
 const MAX_STEPS_PER_FRAME = 4;
 
-module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, sidebar, rewardedAds, redesigned = false } = {}) {
+module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, sidebar, rewardedAds, redesigned = false, desktop = false } = {}) {
   let game, visible = true;
+  const keyboard = desktop && typeof api.onKeyDown === 'function' && typeof api.onKeyUp === 'function';
+  const mouse = desktop && [api.onMouseDown, api.onMouseMove, api.onMouseUp].every(event => typeof event === 'function');
   let quality = 0, healthyWindows = 0;
   let previousFrame, sampleStart, sampleFrames = 0, slowFrames = 0, lastDrawAt = -Infinity;
   api.onShow(options => {
@@ -46,8 +48,9 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
     left = (windowWidth - W * scale) / 2;
     top = areaTop + (areaHeight - H * scale) / 2;
     if (redesigned) {
-      Object.assign(viewport, { left: -left / scale, top: -top / scale, right: (windowWidth - left) / scale,
-        bottom: (windowHeight - top) / scale, safeTop: (areaTop - top) / scale, safeBottom: (areaTop + areaHeight - top) / scale });
+      Object.assign(viewport, desktop ? { left: 0, top: 0, right: W, bottom: H, safeTop: 0, safeBottom: H }
+        : { left: -left / scale, top: -top / scale, right: (windowWidth - left) / scale,
+          bottom: (windowHeight - top) / scale, safeTop: (areaTop - top) / scale, safeBottom: (areaTop + areaHeight - top) / scale });
     }
     canvas.width = Math.round(windowWidth * pixelRatio);
     canvas.height = Math.round(windowHeight * pixelRatio);
@@ -79,7 +82,8 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
       write: (key, value) => api.setStorageSync(key, value),
     },
     campaignOnly: true,
-    touchOnly: true,
+    touchOnly: !keyboard,
+    desktop,
     showAssetStatus: true,
     usePatterns: false,
     gameTitle: '橘猫冲出糖果潮',
@@ -91,29 +95,46 @@ module.exports = function startMiniGame(api, { createAudioContext, soundPlayer, 
     const { x = touch.pageX, y = touch.pageY, clientX = x, clientY = y } = touch;
     return { x: (clientX - left) / scale, y: (clientY - top) / scale };
   }
-  api.onTouchStart(({ changedTouches = [] }) => {
+  function pressPointer(id, point) {
+    if (!visible || finger !== null || !game.pointerStart(id, logicalPoint(point))) return false;
+    finger = id;
+    return true;
+  }
+  function endPointer(point) {
+    game.pointerEnd(finger, point ? logicalPoint(point) : undefined);
+    finger = null;
+  }
+  function touchStart({ changedTouches = [] }) {
     if (finger !== null) return;
     for (const touch of changedTouches) {
-      if (game.pointerStart(touch.identifier, logicalPoint(touch))) {
-        finger = touch.identifier;
-        break;
-      }
+      if (pressPointer(touch.identifier, touch)) break;
     }
-  });
-  api.onTouchMove(({ changedTouches = [] }) => {
+  }
+  function touchMove({ changedTouches = [] }) {
     if (finger === null) return;
     const touch = changedTouches.find(point => point.identifier === finger);
     if (touch) game.pointerMove(finger, logicalPoint(touch));
-  });
+  }
   function releaseTouch({ touches = [], changedTouches = [] } = {}, confirm = false) {
     if (finger !== null && !touches.some(point => point.identifier === finger)) {
       const touch = confirm && changedTouches.find(point => point.identifier === finger);
-      game.pointerEnd(finger, touch ? logicalPoint(touch) : undefined);
-      finger = null;
+      endPointer(touch);
     }
   }
-  api.onTouchEnd(event => releaseTouch(event, true));
-  api.onTouchCancel(event => releaseTouch(event));
+  if (mouse) {
+    api.onMouseDown(event => { if (event.button === 0) pressPointer('mouse', event); });
+    api.onMouseMove(event => { if (finger === 'mouse') game.pointerMove(finger, logicalPoint(event)); });
+    api.onMouseUp(event => { if (finger === 'mouse' && event.button === 0) endPointer(event); });
+  } else {
+    api.onTouchStart(touchStart);
+    api.onTouchMove(touchMove);
+    api.onTouchEnd(event => releaseTouch(event, true));
+    api.onTouchCancel(event => releaseTouch(event));
+  }
+  if (keyboard) {
+    api.onKeyDown(({ code }) => { if (visible && code) game.keyDown(code); });
+    api.onKeyUp(({ code }) => { if (code) game.keyUp(code); });
+  }
   if (api.onWindowResize) api.onWindowResize(() => {
     finger = null;
     game.clearInput();

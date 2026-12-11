@@ -86,11 +86,11 @@ const meowConfig = {
 // hp/spawn/boss/gold multiply the values above; *_from override when each enemy kind starts (s);
 // dash/summon override the boss's charge and summon intervals (s); ground is the floor palette.
 const meowChapters = [
-  { name: '薄荷草地', hp: 1.0, spawn: 1.0, boss: 1.0, gold: 1.0, lollipop_from: 25, mint_from: 90, dash: 5, summon: 8, ground: { base: '#bfe9c8', blob: '#aee0b9', tuft: '#8fd19f' } },
-  { name: '焦糖沙丘', hp: 1.6, spawn: 1.2, boss: 1.8, gold: 1.4, lollipop_from: 10, mint_from: 60, dash: 4.2, summon: 7, ground: { base: '#f6dfae', blob: '#efd096', tuft: '#d9b46a' } },
-  { name: '草莓雪原', hp: 2.4, spawn: 1.4, boss: 2.8, gold: 1.8, lollipop_from: 5, mint_from: 35, dash: 3.6, summon: 6, ground: { base: '#fde3ee', blob: '#f8d0e0', tuft: '#efa8c4' } },
-  { name: '巧克力森林', hp: 3.4, spawn: 1.6, boss: 4.0, gold: 2.3, lollipop_from: 0, mint_from: 20, dash: 3.1, summon: 5, ground: { base: '#d9b99b', blob: '#ccaa88', tuft: '#a9805e' } },
-  { name: '彩虹糖城堡', hp: 4.6, spawn: 1.8, boss: 5.5, gold: 3.0, lollipop_from: 0, mint_from: 10, dash: 2.6, summon: 4, ground: { base: '#d9d6ff', blob: '#c9c4fb', tuft: '#a39cf0' } },
+  { id: 'mint-meadow', name: '薄荷草地', hp: 1.0, spawn: 1.0, boss: 1.0, gold: 1.0, lollipop_from: 25, mint_from: 90, dash: 5, summon: 8, ground: { base: '#bfe9c8', blob: '#aee0b9', tuft: '#8fd19f' } },
+  { id: 'caramel-dunes', name: '焦糖沙丘', hp: 1.6, spawn: 1.2, boss: 1.8, gold: 1.4, lollipop_from: 10, mint_from: 60, dash: 4.2, summon: 7, ground: { base: '#f6dfae', blob: '#efd096', tuft: '#d9b46a' } },
+  { id: 'strawberry-snow', name: '草莓雪原', hp: 2.4, spawn: 1.4, boss: 2.8, gold: 1.8, lollipop_from: 5, mint_from: 35, dash: 3.6, summon: 6, ground: { base: '#fde3ee', blob: '#f8d0e0', tuft: '#efa8c4' } },
+  { id: 'chocolate-forest', name: '巧克力森林', hp: 3.4, spawn: 1.6, boss: 4.0, gold: 2.3, lollipop_from: 0, mint_from: 20, dash: 3.1, summon: 5, ground: { base: '#d9b99b', blob: '#ccaa88', tuft: '#a9805e' } },
+  { id: 'rainbow-castle', name: '彩虹糖城堡', hp: 4.6, spawn: 1.8, boss: 5.5, gold: 3.0, lollipop_from: 0, mint_from: 10, dash: 2.6, summon: 4, ground: { base: '#d9d6ff', blob: '#c9c4fb', tuft: '#a39cf0' } },
 ];
 meowConfig.beyond_last_step = { value: 0.35, min: 0, max: 2, step: 0.05 }; // each repeat of the last chapter: +35% hp, boss and gold
 
@@ -101,7 +101,10 @@ const meowRedesign = {
     chapterRevive: { firstChapter: 2, minTime: 60, minBossTimeLeft: 5, health: 0.4, protection: 2 },
     trialRevive: { minRounds: 1, health: 0.5, protection: 3 },
   },
-  experienceCosts: [8, 20, 34, 52, 74, 100, 128, 160],
+  experienceCosts: [10, 19, 34, 52, 74, 100, 128, 160],
+  openingKillXpUntil: 30,
+  campaignTide: { level: 4, maxHits: 3, damageRatio: 0.45 },
+  campaignBossApproach: { lead: 12, enemyLimit: 27, recycleDistance: 950 },
   openingMagnet: 220,
   regularEnemyLimit: 134,
   enemyLimit: 160,
@@ -128,8 +131,16 @@ const meowRedesign = {
   },
   cards: { rerolls: 2, tacticalUnlock: 2, tacticalLevel: 4, tacticalLead: 30, frostUnlock: 3 },
   frost: { duration: 1.1, cooldown: 3, speed: 0.65 },
-  boost: { lifetime: 9, duration: 8, rate: 1.35, chance: 0.03, interval: 30 },
+  boost: { lifetime: 9, duration: 8, rate: 1.35, chance: 0.03, interval: 30, eliteLifetime: 14, eliteMagnet: 150 },
+  bossAttacks: {
+    cake: { name: '扔蛋糕', warn: 0.88, duration: 0.22, radius: 122, damage: 44, lead: 0.5 },
+    fan: { name: '奶油扇射', warn: 0.68, duration: 0.98, speed: 560, spread: 0.36, radius: 29, damage: 38, lead: 0.33 },
+    slam: { name: '蛋糕砸地', warn: 0.80, duration: 0.24, radius: 188, damage: 51 },
+    ring: { name: '糖霜扩环', warn: 0.78, duration: 0.77, radius: 485, start: 85, gap: 0.62, thickness: 26, damage: 42 },
+    syrup: { name: '糖浆封路', warn: 0.8, duration: 1.4, length: 465, halfWidth: 59, damage: 36, lead: 0.42 },
+  },
   trial: {
+    chapterId: 'rainbow-castle',
     openingCount: 24, spawnStart: 4.5, spawnMax: 10, rampTime: 155, regularLimit: 96, enemyLimit: 112,
     firstElite: 28, eliteInterval: 45, eliteCount: 3, eliteRewardDelay: 14,
     arrival: 95, bossInterval: 55, boss: 1.15, bossGrowth: 0.28, bossActiveLimit: 16, bossHeal: 0.28,
@@ -140,13 +151,6 @@ const meowRedesign = {
       pursueTime: 1.25, farPursueTime: 0.78, warning: 0.62, frenzyWarning: 0.5,
       recovery: 0.58, frenzyRecovery: 0.48, rangedDistance: 345, rangedReach: 485,
       spacing: 176, rangedStrafe: 82, meleeStrafe: 45, meleeChargeReach: 515,
-    },
-    bossAttacks: {
-      cake: { name: '扔蛋糕', warn: 0.88, duration: 0.22, radius: 122, damage: 44, lead: 0.5 },
-      fan: { name: '奶油扇射', warn: 0.68, duration: 0.98, speed: 560, spread: 0.36, radius: 29, damage: 38, lead: 0.33 },
-      slam: { name: '蛋糕砸地', warn: 0.80, duration: 0.24, radius: 188, damage: 51 },
-      ring: { name: '糖霜扩环', warn: 0.78, duration: 0.77, radius: 485, start: 85, gap: 0.62, thickness: 26, damage: 42 },
-      syrup: { name: '糖浆封路', warn: 0.8, duration: 1.4, length: 465, halfWidth: 59, damage: 36, lead: 0.42 },
     },
     enemyGrowthPerBoss: 0.24, masteryDamage: 0.08, masteryRate: 0.07, masteryLimit: 10,
     magnet: 270, killXp: 1, upgradeGap: 1.25, experienceCap: 225,
@@ -172,31 +176,39 @@ const meowRedesign = {
   },
   // at is the telegraph time, bearing is relative to the cat's direction.
   chapters: [
-    { arrival: 130, limit: 55, boss: 1, rate: 0.83, rest: 1.2, waves: [
+    { arrival: 130, limit: 55, boss: 1, rate: 0.83, eliteReward: 'boost',
+      bossPattern: { opening: ['charge'], frenzy: ['charge', 'slam'], pursue: 2.2, rest: 1.2, damage: 0.67 }, waves: [
       { at: 23, kind: 'lollipop', mode: 'flank', count: 8, label: '侧面有快怪！' },
       { at: 49, kind: 'jelly', mode: 'cache', count: 7, label: '大颗经验糖 · 绕行也可以' },
       { at: 77, kind: 'jelly', mode: 'gap', count: 18, label: '糖果潮来了，找到缺口！' },
-      { at: 103, kind: 'mint', mode: 'flank', count: 2, elite: true, label: '精英薄荷糖来了！' },
+      { at: 103, kind: 'mint', mode: 'flank', count: 2, elite: true, label: '精英薄荷糖 · 掉落疾攻糖' },
     ] },
-    { arrival: 132, limit: 55, boss: 1.13, rate: 0.82, rest: 1.1, waves: [
+    { arrival: 132, limit: 55, boss: 1.13, rate: 0.82, eliteReward: 'boost',
+      bossPattern: { opening: ['cake', 'charge'], frenzy: ['cake', 'cake', 'charge'], pursue: 1.9, rest: 1.05, damage: 0.77 }, waves: [
       { at: 15, kind: 'lollipop', mode: 'flank', count: 10, label: '左侧快怪！' },
       { at: 35, kind: 'lollipop', mode: 'flank', count: 11, bearing: 1, label: '右侧快怪！' },
       { at: 62, kind: 'jelly', mode: 'cache', count: 9, label: '绕开守怪，抢大颗糖' },
+      { at: 78, kind: 'mint', mode: 'flank', count: 2, elite: true, label: '精英薄荷糖 · 掉落疾攻糖' },
       { at: 94, kind: 'lollipop', mode: 'gap', count: 20, label: '两侧夹击，走中间缺口！' },
     ] },
-    { arrival: 132, limit: 55, boss: 1.24, rate: 0.81, rest: 1, waves: [
+    { arrival: 132, limit: 55, boss: 1.24, rate: 0.81, formationLead: 35, tide: true,
+      bossPattern: { opening: ['fan', 'charge'], frenzy: ['fan', 'ring', 'charge'], pursue: 1.75, rest: 1.0, damage: 0.85 }, waves: [
       { at: 20, kind: 'jelly', mode: 'cluster', count: 16, label: '软糖群正在聚拢' },
       { at: 45, kind: 'mint', mode: 'cache', count: 5, label: '大颗经验糖 · 薄荷怪守点' },
       { at: 75, kind: 'jelly', mode: 'cluster', count: 25, bearing: 1, label: '密集怪群，注意走位！' },
+      { at: 82, kind: 'mint', mode: 'flank', count: 2, elite: true, formation: true, label: '精英来袭 · 击败后可选强化' },
       { at: 103, kind: 'lollipop', mode: 'flank', count: 14, label: '快怪从侧面包来' },
     ] },
-    { arrival: 134, limit: 58, boss: 1.37, rate: 0.79, rest: 0.95, waves: [
+    { arrival: 134, limit: 58, boss: 1.37, rate: 0.79, formationLead: 27, tide: true,
+      bossPattern: { opening: ['syrup', 'slam', 'charge'], frenzy: ['syrup', 'slam', 'fan', 'charge'], pursue: 1.55, rest: 0.94, damage: 0.94 }, waves: [
       { at: 18, kind: 'mint', mode: 'flank', count: 6, label: '厚皮怪封住左边' },
       { at: 41, kind: 'lollipop', mode: 'flank', count: 13, bearing: 1, label: '快怪从另一侧赶来！' },
       { at: 68, kind: 'mint', mode: 'cache', count: 6, label: '大颗经验糖 · 找到空隙' },
+      { at: 86, kind: 'mint', mode: 'flank', count: 2, elite: true, formation: true, label: '精英来袭 · 击败后可选强化' },
       { at: 102, kind: 'mint', mode: 'gap', count: 12, label: '薄荷怪合围，沿缺口穿过' },
     ] },
-    { arrival: 155, rampUntil: 135, limit: 60, boss: 1.52, rate: 0.78, rest: 1.1, formationAt: 125, waves: [
+    { arrival: 155, rampUntil: 135, limit: 60, boss: 1.52, rate: 0.78, formationLead: 30, tide: true,
+      bossPattern: { opening: ['ring', 'cake', 'charge'], frenzy: ['ring', 'syrup', 'charge', 'charge', 'fan'], pursue: 1.4, rest: 0.9, damage: 1 }, waves: [
       { at: 17, kind: 'lollipop', mode: 'flank', count: 12, label: '快怪先到，侧面来袭！' },
       { at: 41, kind: 'jelly', mode: 'cluster', count: 22, label: '大厅前方出现密集怪群' },
       { at: 64, kind: 'mint', mode: 'cache', count: 5, elite: true, label: '精英守住大颗经验糖' },
